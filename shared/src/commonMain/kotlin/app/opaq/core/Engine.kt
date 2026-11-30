@@ -2064,6 +2064,20 @@ class Engine(
         const val OFFLINE_AFTER_SECONDS = 45 * 60L
 
         /**
+         * How long a parked update ([MemberLocation.PARKED]) keeps someone shown where they are.
+         * Their phone wakes when they leave, so the spot stays right; a phone that died meanwhile
+         * can't be told apart, so it isn't kept for ever (its battery is shown beside it).
+         */
+        const val PARKED_OFFLINE_AFTER_SECONDS = 8 * 3600L
+
+        /** Whether [loc] is too old to show the person as online (no location counts as offline). */
+        fun isOffline(loc: MemberLocation?, now: Long): Boolean {
+            if (loc == null) return true
+            val limit = if (loc.status == MemberLocation.PARKED) PARKED_OFFLINE_AFTER_SECONDS else OFFLINE_AFTER_SECONDS
+            return now - loc.time > limit
+        }
+
+        /**
          * How long the periodic loop waits from [t]: a minute, or until just after the next hour
          * starts if that's sooner. Location tags and publisher keys change every hour, so subscribing
          * to the new hour's tags at once means the first updates of each hour aren't held up for up to
