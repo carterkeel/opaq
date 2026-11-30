@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -175,7 +177,7 @@ internal fun MapOverlayScope.PeopleOverlay(
     // A jump rather than a zoom (another circle or Everyone, or the camera flying somewhere): any
     // handover under way finishes at once, rather than racing across the screen to catch up.
     val lastZoom = androidx.compose.runtime.remember { doubleArrayOf(zoom) }
-    if (kotlin.math.abs(zoom - lastZoom[0]) > 0.75) handoffs.entries.forEach { it.setValue(it.value.copy(start = Long.MIN_VALUE / 2)) } // not replaceAll: JVM only
+    if (kotlin.math.abs(zoom - lastZoom[0]) > 0.75) handoffs.entries.forEach { it.setValue(it.value.copy(start = Long.MIN_VALUE / 2)) } // not replaceAll: JVM only, breaks the iOS build
     lastZoom[0] = zoom
     // People who weren't on the map a moment ago (switching to another circle or Everyone, or
     // someone's first update) pop in one after another, west to east, rather than all at once.
@@ -286,6 +288,8 @@ internal fun MapOverlayScope.PeopleOverlay(
                 Modifier
                     .placedAt(org.maplibre.spatialk.geojson.Position(anchor.lon, anchor.lat), Alignment.BottomCenter)
                     .size((half * 2).dp, top.coerceAtLeast(1f).dp)
+                    // Says how many people a stack holds, for screen readers (and the UI tests).
+                    .then(if (g.size > 1) Modifier.semantics { contentDescription = "${g.size} people here" } else Modifier)
                     .drawBehind {
                         translate(size.width / 2f, size.height) {
                             val u = density

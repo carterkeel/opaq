@@ -22,6 +22,17 @@ case "${SCREENSHOT_SET:-phone}" in
     "1080x1728:420:fold-10x16:map,profile"
     "1656x2208:480:fold-3x4:history,dark-place"
   ) ;;
+  # The circle menu opening out of its button, in light and dark.
+  circles) configs=("1080x2400:420:circles:circles,dark-map") ;;
+  # Pop-ups with long lists: many circles in the circle menu, five people in one stack.
+  popups) configs=("1080x2400:420:popups:circles,group") ;;
+  # The map's smoothness and buttons after a stack's list opens and closes (check-group.txt).
+  groupcheck) configs=("1080x2400:420:groupcheck:groupcheck") ;;
+  # A tapped stack's list popping up over the map.
+  group) configs=("1080x2400:420:group:map,group") ;;
+  # The profile and history screens: the profile's map opening history, the stretches scrolling
+  # under the map, and the map full screen.
+  history) configs=("1080x2400:420:history:profile,history,history-scrolled,history-full") ;;
   # Setup's location step on a short and a tall phone, to check it fits without scrolling.
   setup) configs=("1080x1920:420:setup-16x9:setup" "1080x2400:420:setup-20x9:setup") ;;
   # The demo video for Play's background location declaration (StoreScreenshots.demo).
@@ -68,7 +79,8 @@ for config in "${configs[@]}"; do
   for _ in 1 2 3; do adb emu geo fix -122.42690 37.75960 >/dev/null; sleep 1; done
 
   # Setup only shows on a fresh install, so its check isn't seeded.
-  if [ "$shots" != setup ]; then run seed || { status=1; continue; }; fi
+  if [ "$shots" = "circles,group" ]; then run seed -e manyCircles 1 -e bigStack 1 || { status=1; continue; }
+  elif [ "$shots" != setup ]; then run seed || { status=1; continue; }; fi
   adb shell am force-stop "$pkg"
 
   # A tidy status bar: 9:41, full signal and battery, no notification icons.
@@ -78,7 +90,9 @@ for config in "${configs[@]}"; do
   demo network -e wifi show -e level 4 -e fully true
   demo network -e mobile show -e datatype none -e level 4 -e fully true
   for _ in 1 2 3; do adb emu geo fix -122.42690 37.75960 >/dev/null; sleep 1; done
-  if [ "$shots" = setup ]; then
+  if [ "$shots" = groupcheck ]; then
+    run groupCheck || status=1
+  elif [ "$shots" = setup ]; then
     demo notifications -e visible false
     run setup -e prefix "$prefix" || status=1
   elif [ "$shots" = video ]; then

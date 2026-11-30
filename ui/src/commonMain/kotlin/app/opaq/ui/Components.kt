@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -220,6 +221,24 @@ fun BatteryBadge(percent: Int, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(1.dp))
         Box(Modifier.width(2.dp).height(5.dp).clip(RoundedCornerShape(topEnd = 1.dp, bottomEnd = 1.dp)).background(if (level >= 97) fill else drained))
     }
+}
+
+/**
+ * A thin scroll bar at the end edge of a list that's taller than its space, showing that it
+ * scrolls and how far down it is. Put it before `verticalScroll(state)`, so it's drawn over the
+ * visible part. Nothing is drawn when everything fits.
+ */
+fun Modifier.scrollThumb(state: androidx.compose.foundation.ScrollState, color: Color): Modifier = drawWithContent {
+    drawContent()
+    val max = state.maxValue
+    if (max <= 0 || max == Int.MAX_VALUE) return@drawWithContent
+    val viewport = size.height
+    val thumb = (viewport * viewport / (viewport + max)).coerceAtLeast(24.dp.toPx())
+    val top = (viewport - thumb) * state.value / max
+    val w = 3.dp.toPx()
+    val inset = 4.dp.toPx()
+    val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) size.width - inset - w else inset
+    drawRoundRect(color, androidx.compose.ui.geometry.Offset(x, top + 2.dp.toPx()), androidx.compose.ui.geometry.Size(w, thumb - 4.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(w / 2))
 }
 
 /** How choices in a list move between rows: a spring that settles without bouncing. */
@@ -606,6 +625,22 @@ object AppIcons {
         moveTo(4f, 12f); arcTo(8f, 8f, 0f, true, true, 6.3f, 17.7f)
         moveTo(4f, 12f); lineTo(2f, 10f); moveTo(4f, 12f); lineTo(6f, 10f)
         moveTo(12f, 8f); lineTo(12f, 12f); lineTo(15f, 14f)
+    }
+
+    /** Four corners pointing out: full screen. */
+    val Fullscreen: ImageVector = stroke("Fullscreen") {
+        moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
+        moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
+        moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
+        moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+    }
+
+    /** Four corners pointing in: leave full screen. */
+    val FullscreenExit: ImageVector = stroke("FullscreenExit") {
+        moveTo(4f, 9f); lineTo(9f, 9f); lineTo(9f, 4f)
+        moveTo(15f, 4f); lineTo(15f, 9f); lineTo(20f, 9f)
+        moveTo(20f, 15f); lineTo(15f, 15f); lineTo(15f, 20f)
+        moveTo(9f, 20f); lineTo(9f, 15f); lineTo(4f, 15f)
     }
 
     val Delete: ImageVector = stroke("Delete") {

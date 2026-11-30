@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,6 +74,31 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -88,6 +114,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.opaq.core.MotionPolicy
@@ -145,6 +173,23 @@ fun HomeScreen(
 
     var showCreate by remember { mutableStateOf(false) }
     var showCircles by remember { mutableStateOf(false) }
+    // How far the circle menu is open, 0 (just the button) to 1 (the whole list). The button hides
+    // while the menu is out, and the buttons the menu covers fade out as it opens and back as it closes.
+    // Eased at both ends, so it neither starts nor stops with a jolt.
+    val circleGrow = remember { Animatable(0f) }
+    LaunchedEffect(showCircles) {
+        circleGrow.animateTo(
+            if (showCircles) 1f else 0f,
+            tween(if (showCircles) 340 else 280, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+        )
+    }
+    val underMenuAlpha by animateFloatAsState(
+        if (showCircles) 0f else 1f,
+        tween(if (showCircles) 280 else 240, easing = LinearEasing),
+    )
+    // Where the circle button is, and the map's box, both on the whole screen, to grow the menu from.
+    var circleButton by remember { mutableStateOf(Rect.Zero) }
+    var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
     val platform = LocalPlatform.current
 
@@ -154,8 +199,8 @@ fun HomeScreen(
         val now = rememberNow()
         var focus by remember { mutableStateOf<MapFocus?>(null) }
         var focusSeq by remember { mutableIntStateOf(0) }
-        // People in one spot, tapped on the map (#146).
-        var together by remember { mutableStateOf<List<String>?>(null) }
+        // People in one spot, tapped on the map (#146), and where their faces are on the map.
+        var together by remember { mutableStateOf<Pair<List<String>, DpRect>?>(null) }
         val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
         // In Everyone, a profile opens in the circle where the person was seen most recently.
         val openProfile: (String) -> Unit = { pubkey -> onOpenProfile(profileCircleFor(state, circle.id, pubkey), pubkey) }
@@ -185,7 +230,7 @@ fun HomeScreen(
             return true
         }
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { mapOrigin = it.positionInRoot() }) {
             val density = LocalDensity.current
             val layoutDirection = LocalLayoutDirection.current
             val fullH = constraints.maxHeight.toFloat()
@@ -286,11 +331,26 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                     darkMap = state.darkMap,
                     onPersonClick = openProfile,
-                    onGroupClick = { together = it },
+                    onGroupClick = { ids, faces -> together = ids to faces },
                     // Alert areas (#151) watching this circle, only on this phone.
                     places = state.places.filter { isEveryone || it.circleId == null || it.circleId == circle.id },
                 )
             }
+            // The people in a tapped stack, popping up from it over the map (#146).
+            GroupBubble(
+                state = state,
+                me = me,
+                ids = together?.first.orEmpty(),
+                faces = together?.second,
+                now = now,
+                location = { locs[it] },
+                name = { id -> circle.members.firstOrNull { it.pubkey == id }?.name.orEmpty() },
+                ring = { id -> if (id == me) myRing(state, circle) else Format.ring(locs[id], now) },
+                onPerson = { pubkey -> together = null; if (!flyTo(pubkey)) openProfile(pubkey) },
+                onProfile = { together = null; openProfile(it) },
+                personMenu = personMenu,
+                onDismiss = { together = null },
+            )
 
             // A soft fade behind the status bar keeps the clock, signal and battery readable over the map.
             // The icons follow the app theme, so a dark theme over the light map (white icons on pale
@@ -321,8 +381,12 @@ fun HomeScreen(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .onGloballyPositioned { circleButton = it.boundsInRoot() }
+                        // The menu takes its place while it's out (it starts and ends looking just like it).
+                        .graphicsLayer { alpha = if (showCircles || circleGrow.value > 0f || circleGrow.isRunning) 0f else 1f },
                 ) {
-                    Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(circle.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(AppIcons.ChevronDown, contentDescription = "Switch circle")
                     }
@@ -332,6 +396,10 @@ fun HomeScreen(
                 // tap resumes those circles rather than pausing everything.
                 val sharingCircles = state.circles.filter { it.confirmed }
                 val allCirclesPaused = sharingCircles.isNotEmpty() && sharingCircles.all { it.paused }
+                // Fading out as the circle menu opens over them, and back as it closes. A steady fade of
+                // its own: tied to the menu's growth, which is quick at first, it looked like a blink.
+                val underMenu = Modifier.graphicsLayer { alpha = underMenuAlpha }
+                Box(underMenu) {
                 SharingToggle(state.sharing && !allCirclesPaused) {
                     if (state.sharing && allCirclesPaused) {
                         haptics.toggle(true)
@@ -346,8 +414,9 @@ fun HomeScreen(
                     platform.showMessage(if (on) "Sharing your location" else "Sharing paused")
                     if (on && !hasLocationPermission) onRequestLocation()
                 }
+                }
                 Spacer(Modifier.width(8.dp))
-                MapButton(AppIcons.Settings, "Settings", onSettings)
+                Box(underMenu) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
             val people: @Composable (onPerson: (String) -> Unit) -> Unit = { onPerson ->
@@ -534,33 +603,24 @@ fun HomeScreen(
                     .background(Brush.verticalGradient(listOf(sheetScrim.copy(alpha = 0f), sheetScrim.copy(alpha = 0.5f), sheetScrim.copy(alpha = 0.9f)))),
             )
             }
-        }
-        together?.let { ids ->
-            TogetherSheet(
+
+            // The list of circles, grown out of the circle button (#185). Drawn here over everything
+            // rather than in a pop-up window, so it and the button it replaces change in the same frame.
+            CircleMenu(
+                visible = showCircles,
+                grow = circleGrow,
+                button = circleButton.translate(-mapOrigin),
                 state = state,
-                me = me,
-                ids = ids,
-                now = now,
-                location = { locs[it] },
-                name = { id -> circle.members.firstOrNull { it.pubkey == id }?.name.orEmpty() },
-                ring = { id -> if (id == me) myRing(state, circle) else Format.ring(locs[id], now) },
-                onPerson = { pubkey -> together = null; if (!flyTo(pubkey)) openProfile(pubkey) },
-                onProfile = { together = null; openProfile(it) },
-                personMenu = personMenu,
-                onDismiss = { together = null },
+                name = circle.name,
+                selected = circle.id,
+                // Down to the people sheet (or the bottom, sideways), less the button's place.
+                maxHeight = with(density) { ((if (landscape) fullH - bars.getBottom(density) else sheetY) - insetTop).toDp() } - 22.dp,
+                onSelect = { showCircles = false; onSelectCircle(it) },
+                onNew = { showCircles = false; showCreate = true },
+                onJoin = { showCircles = false; onJoin() },
+                onDismiss = { showCircles = false },
             )
         }
-    }
-
-    if (showCircles) {
-        CirclePicker(
-            state = state,
-            selected = circle?.id,
-            onSelect = { showCircles = false; onSelectCircle(it) },
-            onNew = { showCircles = false; showCreate = true },
-            onJoin = { showCircles = false; onJoin() },
-            onDismiss = { showCircles = false },
-        )
     }
 
     if (showCreate) {
@@ -846,47 +906,145 @@ private fun Banner(visible: Boolean, text: String, action: String?, onAction: ((
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Your circles, opening out of the circle button at the top of the map (#185): the button itself
+ * grows into the list, its name and arrow staying where they are (the arrow turning up) while it
+ * widens and lengthens and its corners soften, and the list fades in below. Pick a circle (or
+ * Everyone), or join or make one. A long list scrolls within [maxHeight] (down to the people
+ * sheet), fading out at the bottom while there's more. Tapping the top, Back or anywhere else
+ * closes it, and it shrinks back into the button.
+ */
 @Composable
-private fun CirclePicker(state: AppState, selected: String?, onSelect: (String) -> Unit, onNew: () -> Unit, onJoin: () -> Unit, onDismiss: () -> Unit) {
+private fun CircleMenu(
+    visible: Boolean,
+    grow: Animatable<Float, AnimationVector1D>,
+    button: Rect,
+    state: AppState,
+    name: String,
+    selected: String?,
+    maxHeight: Dp,
+    onSelect: (String) -> Unit,
+    onNew: () -> Unit,
+    onJoin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // Read as one yes or no, so the menu isn't recomposed on every frame of the animation.
+    val closed by remember { derivedStateOf { grow.value == 0f && !grow.isRunning } }
+    if (!visible && closed) return
     var explain by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-      // Scrolls when there are many circles or the phone is sideways.
-      Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("Your circles", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-        // Everyone from every circle on one map (#147), once there's more than one circle.
-        if (state.circles.size >= 2) {
-            val people = state.circles.flatMap { c -> c.members.map { it.pubkey } }.distinct().size
-            SettingsRow(
-                title = "Everyone",
-                subtitle = "$people people from all your circles",
-                icon = AppIcons.Globe,
-                onClick = { onSelect(EVERYONE) },
-            ) {
-                IconButton(onClick = { explain = !explain }) {
-                    Icon(AppIcons.Info, contentDescription = "About Everyone", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    PlatformBackHandler(visible) { onDismiss() }
+    val dismiss by rememberUpdatedState(onDismiss)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(Modifier.fillMaxSize()) {
+        // Touching anywhere else closes it, like a pop-up. Only while it's open, so the map can be
+        // used again as soon as it starts closing.
+        if (visible) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); dismiss() } })
+        }
+        // The list is laid out once at its full size, with its start corner on the button's; only
+        // what's shown of it changes as it grows, read while drawing, so each frame is just a redraw.
+        Box(
+            Modifier
+                .layout { measurable, constraints ->
+                    val p = measurable.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        val x = (if (rtl) button.right - p.width else button.left).roundToInt()
+                        p.place(x.coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0)), button.top.roundToInt())
+                    }
                 }
-                if (selected == EVERYONE) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
-            }
-            AnimatedVisibility(explain) {
-                Caption(EVERYONE_INFO, Modifier.padding(start = 24.dp + 40.dp, end = 24.dp, bottom = 8.dp))
+                .graphicsLayer {
+                    val g = grow.value.coerceIn(0f, 1f)
+                    val bw = button.width
+                    val bh = button.height
+                    val w = if (bw <= 0f) size.width else bw + (size.width - bw) * g
+                    val h = if (bh <= 0f) size.height else bh + (size.height - bh) * g
+                    val r = bh / 2 + (24.dp.toPx() - bh / 2) * g
+                    shape = Reveal(w, h, r, rtl)
+                    clip = true
+                    shadowElevation = (3f + 7f * g).dp.toPx()
+                }
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.widthIn(min = 280.dp, max = 340.dp)) {
+                // The button it grew from, in the same place: name, and the arrow turning up.
+                Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Close", onClick = onDismiss)) {
+                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(AppIcons.ChevronDown, contentDescription = "Close", modifier = Modifier.graphicsLayer { rotationZ = 180f * grow.value })
+                    }
+                }
+                val scroll = rememberScrollState()
+                Box(Modifier.graphicsLayer { alpha = ((grow.value - 0.25f) / 0.75f).coerceIn(0f, 1f) }) {
+                    Column(
+                        Modifier.heightIn(max = (maxHeight - 48.dp).coerceAtLeast(120.dp))
+                            .scrollThumb(scroll, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                            .verticalScroll(scroll)
+                            .padding(bottom = 8.dp),
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(4.dp))
+                        // Everyone from every circle on one map (#147), once there's more than one circle.
+                        if (state.circles.size >= 2) {
+                            val people = state.circles.flatMap { c -> c.members.map { it.pubkey } }.distinct().size
+                            SettingsRow(
+                                title = "Everyone",
+                                subtitle = "$people people from all your circles",
+                                icon = AppIcons.Globe,
+                                onClick = { onSelect(EVERYONE) },
+                            ) {
+                                IconButton(onClick = { explain = !explain }) {
+                                    Icon(AppIcons.Info, contentDescription = "About Everyone", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (selected == EVERYONE) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            AnimatedVisibility(explain) {
+                                Caption(EVERYONE_INFO, Modifier.padding(start = 24.dp + 40.dp, end = 24.dp, bottom = 8.dp))
+                            }
+                        }
+                        state.circles.forEach { c ->
+                            SettingsRow(
+                                title = c.name,
+                                subtitle = "${c.members.size} ${if (c.members.size == 1) "person" else "people"}",
+                                icon = AppIcons.Circles,
+                                onClick = { onSelect(c.id) },
+                            ) {
+                                if (c.id == selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(title = "Join a circle", subtitle = "Scan a QR code or open an invite link", icon = AppIcons.ScanQr, titleColor = MaterialTheme.colorScheme.primary, onClick = onJoin)
+                        SettingsRow(title = "New circle", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = onNew)
+                    }
+                    // A long list fades out at the bottom while there's more to scroll to.
+                    if (scroll.canScrollForward) {
+                        val ground = MaterialTheme.colorScheme.surface
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(48.dp)
+                                .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground.copy(alpha = 0.85f), ground))),
+                        )
+                    }
+                }
             }
         }
-        state.circles.forEach { c ->
-            SettingsRow(
-                title = c.name,
-                subtitle = "${c.members.size} ${if (c.members.size == 1) "person" else "people"}",
-                icon = AppIcons.Circles,
-                onClick = { onSelect(c.id) },
-            ) {
-                if (c.id == selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
-            }
-        }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        SettingsRow(title = "Join a circle", subtitle = "Scan a QR code or open an invite link", icon = AppIcons.ScanQr, titleColor = MaterialTheme.colorScheme.primary, onClick = onJoin)
-        SettingsRow(title = "New circle", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = onNew)
-        Spacer(Modifier.height(24.dp))
-      }
+    }
+}
+
+/**
+ * The circle button's height, and the menu's top that replaces it. Fixed, because a tappable
+ * surface is made at least 48 dp tall: a shorter row would sit lower in the button than in the
+ * menu, and jump as one replaced the other.
+ */
+private val CIRCLE_BUTTON_HEIGHT = 48.dp
+
+/** The part of the circle menu shown while it grows: [width] by [height] from its top start corner. */
+private class Reveal(private val width: Float, private val height: Float, private val radius: Float, private val rtl: Boolean) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val w = width.coerceIn(1f, size.width)
+        val h = height.coerceIn(1f, size.height)
+        val left = if (rtl) size.width - w else 0f
+        return androidx.compose.ui.graphics.Outline.Rounded(
+            androidx.compose.ui.geometry.RoundRect(left, 0f, left + w, h, androidx.compose.ui.geometry.CornerRadius(radius.coerceAtMost(minOf(w, h) / 2))),
+        )
     }
 }
 
@@ -920,43 +1078,6 @@ private fun NoCircles(state: AppState, onCreate: () -> Unit, onJoin: () -> Unit,
             TonalButton("Join a circle", onJoin, Modifier.fillMaxWidth(), icon = AppIcons.ScanQr)
         }
     }
-    }
-}
-
-/**
- * The people in a group of faces on the map (#146): tap one to zoom the map to them, as in the
- * people list, or their info button to open their profile.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TogetherSheet(state: AppState, me: String, ids: List<String>, now: Long, location: (String) -> MemberLocation?, name: (String) -> String, ring: (String) -> Format.Ring, onPerson: (String) -> Unit, onProfile: (String) -> Unit, personMenu: @Composable (String, Offset?, () -> Unit) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("${ids.size} people here", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-            ids.forEach { id ->
-                val info = avatarFor(state, id, me, name(id))
-                val loc = location(id)
-                val offline = id != me && Format.isOffline(loc, now)
-                var menuAt by remember { mutableStateOf<Offset?>(null) }
-                Row(
-                    Modifier.fillMaxWidth().personPress(enabled = id != me, onClick = { onPerson(id) }, onLongPress = { menuAt = it })
-                        .padding(start = 24.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (id != me) personMenu(id, menuAt) { menuAt = null }
-                    Avatar(info, size = 48.dp, dimmed = offline, ring = ring(id))
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (id == me) "You" else info.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        StatusLine(Format.status(loc, now), Format.battery(loc, now))
-                    }
-                    IconButton(onClick = { onProfile(id) }) {
-                        Icon(AppIcons.Info, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-        }
     }
 }
 

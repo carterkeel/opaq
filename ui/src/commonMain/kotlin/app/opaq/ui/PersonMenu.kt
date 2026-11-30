@@ -11,6 +11,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,12 +31,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.first
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -236,5 +245,170 @@ private class Bubble(private val below: Boolean, private val arrowX: Float) : an
         val both = androidx.compose.ui.graphics.Path()
         both.op(card, arrow, androidx.compose.ui.graphics.PathOperation.Union)
         return androidx.compose.ui.graphics.Outline.Generic(both)
+    }
+}
+
+/** Room the list of a stack needs above its faces: its title and padding, and each person's row (dp). */
+internal const val GROUP_LIST_BASE_DP = 64f
+internal const val GROUP_LIST_ROW_DP = 60f
+
+/** Rows shown at once; more scroll, with the last one fading out to show there are more. */
+internal const val GROUP_LIST_MAX_ROWS = 4
+
+/** Space between the arrow's tip and the top face, so the arrow never covers a face. */
+internal val GROUP_ARROW_GAP = 6.dp
+
+/**
+ * The people in a stack of faces on the map (#146), popping up from the stack like the long-press
+ * menu: above the faces with its arrow just over the top one (below the faces, past their pointer,
+ * when there's no room above). It grows out of the arrow's tip. Tap someone to zoom to them, their
+ * info button to open their profile, or hold them for the quick menu. [faces] is the area the
+ * stack's faces cover in this popup's parent (the map). Tapping anywhere else closes it.
+ */
+@Composable
+internal fun GroupBubble(
+    state: AppState,
+    me: String,
+    ids: List<String>,
+    faces: androidx.compose.ui.unit.DpRect?,
+    now: Long,
+    location: (String) -> app.opaq.core.model.MemberLocation?,
+    name: (String) -> String,
+    ring: (String) -> Format.Ring,
+    onPerson: (String) -> Unit,
+    onProfile: (String) -> Unit,
+    personMenu: @Composable (String, Offset?, () -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val open = faces != null
+    // Kept while it shrinks away after closing.
+    var last by remember { mutableStateOf(faces) }
+    var lastIds by remember { mutableStateOf(ids) }
+    if (faces != null) { last = faces; lastIds = ids }
+    val area = last ?: return
+    val people = lastIds
+    // Grows from the arrow's tip once the popup knows its size (so the tip is known), and shrinks
+    // back. Keyed on opening and closing only: [placed] is set while laying out the popup, so an
+    // effect keyed on it too would restart as it closed and bring the popup back, over and over.
+    val grow = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (open) {
+            androidx.compose.runtime.snapshotFlow { placed }.first { it }
+            grow.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow))
+        } else {
+            grow.animateTo(0f, tween(140))
+            placed = false
+        }
+    }
+    // Read as one yes or no, so the list isn't recomposed on every frame of the animation.
+    val closed by remember { derivedStateOf { grow.value == 0f && !grow.isRunning } }
+    if (!open && closed) return
+    var below by remember { mutableStateOf(false) }
+    var arrowX by remember { mutableStateOf(0f) }
+    var width by remember { mutableStateOf(1f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val position = remember(density, area) {
+        with(density) {
+            AtFaces(
+                IntOffset(((area.left + area.right) / 2).roundToPx(), (area.top - GROUP_ARROW_GAP).roundToPx()),
+                // Below: past the pointer under the faces.
+                IntOffset(((area.left + area.right) / 2).roundToPx(), (area.bottom + 14.dp).roundToPx()),
+            ) { b, x, w -> below = b; arrowX = x; width = w; if (w > 1f) placed = true }
+        }
+    }
+    Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        Surface(
+            shape = remember(below, arrowX) { Bubble(below, arrowX) },
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .graphicsLayer {
+                    val g = grow.value
+                    transformOrigin = TransformOrigin((arrowX / width).coerceIn(0f, 1f), if (below) 0f else 1f)
+                    scaleX = 0.55f + 0.45f * g
+                    scaleY = 0.55f + 0.45f * g
+                    alpha = (g * 2.5f).coerceIn(0f, 1f)
+                }
+                .widthIn(min = 264.dp, max = 320.dp),
+        ) {
+            Column(Modifier.padding(top = if (below) ARROW_HEIGHT + 8.dp else 8.dp, bottom = if (below) 8.dp else ARROW_HEIGHT + 8.dp)) {
+                Text(
+                    "${people.size} people here",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 6.dp),
+                )
+                // Four rows at once; more scroll, and the fourth fades out while there's more below.
+                val scroll = rememberScrollState()
+                androidx.compose.foundation.layout.Box {
+                    Column(
+                        Modifier.heightIn(max = (GROUP_LIST_ROW_DP * GROUP_LIST_MAX_ROWS).dp)
+                            .scrollThumb(scroll, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                            .verticalScroll(scroll),
+                    ) {
+                        people.forEach { id ->
+                            val info = avatarFor(state, id, me, name(id))
+                            val loc = location(id)
+                            val offline = id != me && Format.isOffline(loc, now)
+                            var menuAt by remember { mutableStateOf<Offset?>(null) }
+                            Row(
+                                Modifier.personPress(enabled = id != me, onClick = { onPerson(id) }, onLongPress = { menuAt = it })
+                                    .heightIn(min = GROUP_LIST_ROW_DP.dp)
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (id != me) personMenu(id, menuAt) { menuAt = null }
+                                Avatar(info, size = 40.dp, dimmed = offline, ring = ring(id))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (id == me) "You" else info.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    StatusLine(Format.status(loc, now), Format.battery(loc, now))
+                                }
+                                androidx.compose.material3.IconButton(onClick = { onProfile(id) }) {
+                                    Icon(AppIcons.Info, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (scroll.canScrollForward) {
+                        val ground = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(44.dp)
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground.copy(alpha = 0.85f), ground))),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Puts a stack's list with its arrow's tip at [above] (just over the top face), or at [below]
+ * (past the pointer under the faces) when there's no room above, kept on screen. Points are in
+ * the parent's pixels.
+ */
+private class AtFaces(
+    private val above: IntOffset,
+    private val below: IntOffset,
+    private val onPlaced: (below: Boolean, arrowX: Float, width: Float) -> Unit,
+) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val margin = (windowSize.width * 0.03f).toInt().coerceAtLeast(16)
+        val tipAbove = anchorBounds.top + above.y
+        val goBelow = tipAbove - popupContentSize.height < margin * 3
+        val tip = if (goBelow) IntOffset(anchorBounds.left + below.x, anchorBounds.top + below.y) else IntOffset(anchorBounds.left + above.x, tipAbove)
+        val x = (tip.x - popupContentSize.width / 2).coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin))
+        val y = if (goBelow) tip.y else tip.y - popupContentSize.height
+        onPlaced(goBelow, (tip.x - x).toFloat().coerceIn(0f, popupContentSize.width.toFloat()), popupContentSize.width.toFloat().coerceAtLeast(1f))
+        return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
     }
 }
