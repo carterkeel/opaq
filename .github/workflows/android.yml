@@ -58,6 +58,12 @@ jobs:
           echo "OPAQ_KEYSTORE=$HOME/.opaq-ci-key/ci.jks" >> "$GITHUB_ENV"
           echo "OPAQ_KEYSTORE_PASSWORD=opaq-ci" >> "$GITHUB_ENV"
 
+      # Minutes since 2026-01-01, so every new test build has a higher version code than the last,
+      # from this workflow or Build APK (each has its own run numbers).
+      - name: Version code
+        if: env.APKS == 'true'
+        run: echo "OPAQ_VERSION_CODE=$(( ($(date -u +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
+
       - name: Unit tests (crypto and protocol)
         run: ./gradlew :shared:testAndroidHostTest --warning-mode all --stacktrace 2>&1 | tee test.log
 
