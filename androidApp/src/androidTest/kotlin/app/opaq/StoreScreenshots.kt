@@ -447,10 +447,13 @@ class StoreScreenshots {
             val start = System.currentTimeMillis()
             val ys = mutableListOf<String>()
             while (System.currentTimeMillis() - start < ms) {
-                val y = device.findObject(By.text("You"))?.visibleBounds?.top
+                // Rows are redrawn as they move, so a found row can go stale before it's read.
+                val y = runCatching { device.findObject(By.text("You"))?.visibleBounds?.top }.getOrNull()
                 // The sheet's count line ("N people…"), to see whether the sheet moved.
-                val sheet = device.findObjects(By.textContains(" people")).filter { it.text.endsWith("people") || it.text.endsWith("circles") }
-                    .minByOrNull { it.visibleBounds.top }?.visibleBounds?.top
+                val sheet = runCatching {
+                    device.findObjects(By.textContains(" people")).filter { it.text.endsWith("people") || it.text.endsWith("circles") }
+                        .minByOrNull { it.visibleBounds.top }?.visibleBounds?.top
+                }.getOrNull()
                 ys += "${System.currentTimeMillis() - start}:${y ?: "-"}/${sheet ?: "-"}"
                 Thread.sleep(60)
             }
