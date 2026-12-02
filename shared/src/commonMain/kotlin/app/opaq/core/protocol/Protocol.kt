@@ -170,6 +170,15 @@ data class LeftBody(override val from: String, override val ts: Long, val circle
 @SerialName("loc_req")
 data class LocationRequestBody(override val from: String, override val ts: Long, val circle: String) : Body()
 
+/**
+ * A short invite link's details (#195), published by the inviter's phone where only someone with
+ * the link can find and read them: the signed invite itself, and whether it was cancelled. The
+ * newest one (by [ts]) counts, so cancelling publishes another with [cancelled] set.
+ */
+@Serializable
+@SerialName("invite_details")
+data class InviteDetailsBody(override val from: String, override val ts: Long, val invite: InviteData, val cancelled: Boolean = false) : Body()
+
 @Serializable
 private data class Envelope(val b: String, val s: String, val p: String? = null)
 
@@ -409,11 +418,100 @@ object InviteLinks {
      */
     const val WEB_PREFIX = "https://opaq.me/join#"
 
-    /** Web addresses invites have been shared under. Links made before opaq.me still open the app. */
-    val WEB_PREFIXES = listOf(WEB_PREFIX, "https://carterkeel.github.io/opaq/join#")
+    /** Short links (#195): the secret and the inviter's fingerprint only; the rest is on the relays. */
+    const val SHORT_SCHEME_PREFIX = "opaq://j#"
+    const val SHORT_WEB_PREFIX = "https://opaq.me/j#"
 
-    /** The tappable web form of an invite link. Both forms decode the same way. */
-    fun webLink(link: String): String = WEB_PREFIX + link.trim().substringAfter('#')
+    /** Web addresses invites have been shared under. Links made before opaq.me still open the app. */
+    val WEB_PREFIXES = listOf(WEB_PREFIX, SHORT_WEB_PREFIX, "https://carterkeel.github.io/opaq/join#")
+
+    /** The tappable web form of an invite link, long or short. Both forms decode the same way. */
+    fun webLink(link: String): String {
+        val t = link.trim()
+        val short = t.startsWith(SHORT_SCHEME_PREFIX) || t.startsWith(SHORT_WEB_PREFIX)
+        return (if (short) SHORT_WEB_PREFIX else WEB_PREFIX) + t.substringAfter('#')
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Short links (#195). The link carries a version byte, the 16-byte invite secret and the first
+    // 10 bytes of SHA-256(inviter's key): 27 bytes, 36 characters. The inviter's phone publishes
+    // the signed invite as a sealed event whose tag and key both come from the secret, so only
+    // someone with the link can find or read it. The fingerprint means nobody else who saw the link
+    // can publish different details under the same tag: they'd need a key whose hash starts with
+    // the same 80 bits. (The device code people compare is the first 8 of those bytes.)
+    // -----------------------------------------------------------------------------------------
+
+    private const val SHORT_VERSION: Byte = 1
+    private const val SECRET_BYTES = 16
+    private const val FINGERPRINT_BYTES = 10
+    private const val SHORT_BYTES = 1 + SECRET_BYTES + FINGERPRINT_BYTES
+    private const val SHORT_CHARS = 36
+
+    /** Details are padded to this many characters, so their size says nothing about names or relays. */
+    const val DETAILS_SIZE = 2000
+
+    /** First [FINGERPRINT_BYTES] bytes of SHA-256 of [pubkeyHex], in hex. */
+    fun fingerprint(pubkeyHex: String): String = PlatformCrypto.sha256(pubkeyHex.hexToBytes()).copyOf(FINGERPRINT_BYTES).toHex()
+
+    /** The short link for invite [secretHex] made by [inviterPubkey], in the app's own form. */
+    fun short(secretHex: String, inviterPubkey: String): String {
+        val secret = secretHex.hexToBytes()
+        require(secret.size == SECRET_BYTES) { "Short links need a 16-byte secret" }
+        val bytes = byteArrayOf(SHORT_VERSION) + secret + fingerprint(inviterPubkey).hexToBytes()
+        return SHORT_SCHEME_PREFIX + bytes.toBase64Url()
+    }
+
+    /**
+     * Finds a short invite in a link or a pasted message: the 36 characters after `#` (any form:
+     * opaq.me/j#, opaq://j#), the path form the web page hands to Android (`opaq://j/<payload>`),
+     * or a bare payload. Null if there isn't one.
+     */
+    fun decodeShort(text: String): ShortInvite? {
+        val t = text.take(MAX_TEXT).replace("%23", "#").replace("%2523", "#")
+        val out = mutableListOf<String>()
+        val hash = t.indexOf('#')
+        if (hash >= 0) out += t.substring(hash + 1).filterNot(::isFiller).takeWhile(::isPayloadChar)
+        Regex("[A-Za-z0-9_-]+").findAll(t).forEach { out += it.value }
+        return out.filter { it.length == SHORT_CHARS }.distinct().firstNotNullOfOrNull { payload ->
+            val bytes = runCatching { payload.fromBase64Url() }.getOrNull()
+            if (bytes == null || bytes.size != SHORT_BYTES || bytes[0] != SHORT_VERSION) null
+            else ShortInvite(bytes.copyOfRange(1, 1 + SECRET_BYTES).toHex(), bytes.copyOfRange(1 + SECRET_BYTES, SHORT_BYTES).toHex())
+        }
+    }
+
+    /** The `p` tag a short invite's details are published under. Not linkable to [inbox]. */
+    fun detailsTag(secretHex: String): String =
+        PlatformCrypto.hmacSha256(secretHex.hexToBytes(), "qm-invite-details-tag".encodeToByteArray()).toHex()
+
+    private fun detailsKey(secretHex: String): ByteArray = Nip44.conversationKeyFromSecret(secretHex.hexToBytes(), "qm-invite-details")
+
+    /**
+     * The details of signed invite [invite], sealed for anyone holding its short link: encrypted
+     * under a key from the secret, padded, signed outside by a throwaway key, and dropped by relays
+     * a day after the invite expires.
+     */
+    fun detailsEvent(inviter: KeyPair, invite: InviteData, cancelled: Boolean, now: Long): Event {
+        val body = InviteDetailsBody(inviter.publicHex, now, invite, cancelled)
+        val content = Nip44.encrypt(Envelopes.seal(inviter, body, DETAILS_SIZE), detailsKey(invite.s))
+        val tags = listOf(listOf("p", detailsTag(invite.s)), listOf("expiration", (invite.e + 24 * 3600).toString()))
+        return Event.create(KeyPair.generate(), Kinds.SEALED_DIRECT, tags, content, now)
+    }
+
+    /**
+     * Opens published details for [short], or null unless everything checks out: the tag, the
+     * inviter's signature on the body and on the invite inside, the secret, and the fingerprint.
+     */
+    fun openDetails(event: Event, short: ShortInvite): InviteDetailsBody? = try {
+        if (event.kind != Kinds.SEALED_DIRECT || event.tag("p") != detailsTag(short.secret)) null
+        else {
+            val body = Envelopes.open(Nip44.decrypt(event.content, detailsKey(short.secret))) as? InviteDetailsBody
+            val ok = body != null && body.from == body.invite.k && body.invite.s == short.secret &&
+                fingerprint(body.invite.k) == short.fingerprint && verified(body.invite)
+            if (ok) body else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
 
     /**
      * The message the Share button sends. The link is alone on the last line with nothing after
@@ -485,16 +583,25 @@ object InviteLinks {
 
     private fun decodePayload(payload: String): InviteData? = try {
         val data = json.decodeFromString(InviteData.serializer(), payload.fromBase64Url().decodeToString())
-        val valid = Keys.isValidPublicKey(data.k) && data.s.length >= 32 && data.s.all { it in "0123456789abcdef" } && when (data.v) {
+        if (verified(data)) data else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** A well-formed v2 invite whose signature matches the inviter's key. */
+    private fun verified(data: InviteData): Boolean = try {
+        Keys.isValidPublicKey(data.k) && data.s.length >= 32 && data.s.all { it in "0123456789abcdef" } && when (data.v) {
             // Unsigned v1 links are refused: anyone could change the relays or names in them.
             2 -> data.x != null && Keys.verify(data.x.hexToBytes(), signedBytes(data), data.k.hexToBytes())
             else -> false
         }
-        if (valid) data else null
     } catch (_: Throwable) {
-        null
+        false
     }
 }
+
+/** A short invite link (#195): the invite's secret and the inviter's fingerprint, both hex. */
+data class ShortInvite(val secret: String, val fingerprint: String)
 
 /** Why a text isn't a usable invite. */
 enum class InviteProblem {

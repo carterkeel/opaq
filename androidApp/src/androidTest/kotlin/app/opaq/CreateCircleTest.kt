@@ -291,6 +291,14 @@ class CreateCircleTest {
         device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 4, 30)
         // Below the QR code, so a small screen has to scroll to them.
         scrollTo("Share link")
+        // Short links (#195): the longer link for older versions is a tap away.
+        scrollTo("Compatibility issues?").click()
+        waitFor("Try a longer link")
+        shot("invite-longer-link")
+        waitFor("Copy longer link")
+        // Closed with Cancel: copying would put Android's clipboard bubble over the buttons below.
+        waitFor("Cancel").click()
+        device.wait(Until.gone(By.text("Try a longer link")), 10_000)
         scrollTo("Cancel this invite").click()
         waitFor("Create invite")
         device.pressBack()
@@ -306,6 +314,20 @@ class CreateCircleTest {
             error("the join screen didn't say the link is incomplete")
         }
         shot("join-incomplete")
+        device.pressBack()
+
+        // A short invite link (#195) nobody published: the join screen looks for it on the relays,
+        // then says it couldn't find it.
+        waitFor("Invite")
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/j#AUs3Qm2xVb9TpL4wYc8RnD3sFgH6jZ1aEuQ5"), context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        device.wait(Until.findObject(By.textContains("Couldn't find this invite")), 40_000) ?: run {
+            logScreen()
+            error("the join screen didn't finish looking up the short link")
+        }
+        shot("join-short-not-found")
         device.pressBack()
 
         // A second circle, then Everyone and back while zoomed far out: switching like this once

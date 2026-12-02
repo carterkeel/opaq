@@ -45,6 +45,7 @@ import app.opaq.core.Engine
 import app.opaq.core.protocol.InviteData
 import app.opaq.core.protocol.InviteLinks
 import app.opaq.core.protocol.InviteProblem
+import app.opaq.core.protocol.ShortInvite
 import kotlinx.coroutines.CoroutineScope
 
 sealed interface Route {
@@ -52,7 +53,7 @@ sealed interface Route {
     data class Profile(val circleId: String, val pubkey: String) : Route
     data class Add(val circleId: String) : Route
     /** [scanned]: the QR code was scanned in the app, in person, which verifies the inviter. */
-    data class Join(val invite: InviteData?, val scanned: Boolean = false, val problem: InviteProblem? = null) : Route
+    data class Join(val invite: InviteData?, val scanned: Boolean = false, val problem: InviteProblem? = null, val short: ShortInvite? = null) : Route
     data object Settings : Route
     data class SettingsPage(val section: SettingsSection) : Route
     data object EditProfile : Route
@@ -114,14 +115,20 @@ fun OpaqScreens(
     fun push(r: Route) { stack.add(r) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
-    val openLink: (String) -> Unit = { push(Route.Join(InviteLinks.decode(it), problem = InviteLinks.problem(it))) }
+    // A long link holds the whole invite; a short one (#195) is looked up on the relays by the join screen.
+    fun joinRoute(text: String, scanned: Boolean = false): Route.Join {
+        val invite = InviteLinks.decode(text)
+        val short = if (invite == null) InviteLinks.decodeShort(text) else null
+        return Route.Join(invite, scanned, problem = if (invite == null && short == null) InviteLinks.problem(text) else null, short = short)
+    }
+    val openLink: (String) -> Unit = { push(joinRoute(it)) }
     val haptics = rememberHaptics()
     val scan: () -> Unit = {
         platform.scanQrCode { text ->
             if (text != null) {
-                val invite = InviteLinks.decode(text)
-                if (invite != null) haptics.confirm() else haptics.reject()
-                push(Route.Join(invite, scanned = true, problem = InviteLinks.problem(text)))
+                val route = joinRoute(text, scanned = true)
+                if (route.invite != null || route.short != null) haptics.confirm() else haptics.reject()
+                push(route)
             }
         }
     }
@@ -233,7 +240,7 @@ fun OpaqScreens(
                                         is Route.Profile -> ProfileScreen(state, me, route.circleId, route.pubkey, actions, ::pop, onHistory = { push(Route.History(route.circleId, route.pubkey)) })
                                         is Route.History -> HistoryScreen(state, me, route.circleId, route.pubkey, actions, ::pop)
                                         is Route.Add -> AddScreen(state, me, route.circleId, actions, ::pop)
-                                        is Route.Join -> JoinScreen(state, route.invite, route.scanned, actions, ::home, route.problem)
+                                        is Route.Join -> JoinScreen(state, route.invite, route.scanned, actions, ::home, route.problem, route.short)
                                         Route.JoinOptions -> JoinOptionsScreen(::pop, scan, openLink)
                                         Route.Settings -> SettingsScreen(
                                             state, me, ::pop,

@@ -279,6 +279,13 @@ data class Invite(
     val usedBy: List<String> = emptyList(),
     /** Cancelled early by whoever made it. */
     val cancelled: Boolean = false,
+    /**
+     * The published details behind this invite's short link (#195), as event JSON, resent until a
+     * relay has them. Null when the invite only has a long link (no default relay in use).
+     */
+    val details: String? = null,
+    /** A relay has the [details]: the short link works. */
+    val detailsOnRelay: Boolean = false,
 ) {
     companion object {
         const val MAX_USES = 10

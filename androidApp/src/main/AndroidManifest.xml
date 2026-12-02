@@ -45,6 +45,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opaq" android:host="join" />
+                <!-- Short invite links (#195): opaq://j#… and the web page's opaq://j/… -->
+                <data android:scheme="opaq" android:host="j" />
             </intent-filter>
             <!-- Shared invite links (https). Without verified App Links these open the web page,
                  which hands the invite to the app; people can also allow "Open supported links". -->
@@ -53,6 +55,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="opaq.me" android:pathPrefix="/join" />
+            </intent-filter>
+            <!-- Short invite links (#195). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="opaq.me" android:path="/j" />
             </intent-filter>
             <!-- Links shared before opaq.me. -->
             <intent-filter>
