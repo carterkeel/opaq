@@ -90,6 +90,10 @@ site/        Static GitHub Pages site (pages.yml), no build step:
                           nothing from anywhere else (no web fonts), so opening an invite contacts no third party. Invite links point at
                           opaq.me/join (the Pages custom domain). Older links use
                           carterkeel.github.io/opaq/join, which Pages redirects there, keeping the # part.
+             og/          link-preview images: card.jpg (1200 × 630, from docs/readme/hero.png) for the website's
+                          pages, icon.png (512 px, the Two-tone app icon from tools/generate-app-icons.py's
+                          geometry) for invite links. Each page's Open Graph tags point at them; join.html
+                          has no og:url, since some apps open og:url instead of the link sent, dropping the invite.
 docs/readme/ README images: brand wordmarks, the banner and framed screenshots from the iOS simulator
              (test people and locations only).
 tools/       generate-app-icons.py: Android icon resources and AppIconArt.kt from the brand SVG geometry.
