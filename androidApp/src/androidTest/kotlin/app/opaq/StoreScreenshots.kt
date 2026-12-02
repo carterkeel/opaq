@@ -448,7 +448,10 @@ class StoreScreenshots {
             val ys = mutableListOf<String>()
             while (System.currentTimeMillis() - start < ms) {
                 val y = device.findObject(By.text("You"))?.visibleBounds?.top
-                ys += "${System.currentTimeMillis() - start}:${y ?: "-"}"
+                // The sheet's count line ("N people…"), to see whether the sheet moved.
+                val sheet = device.findObjects(By.textContains(" people")).filter { it.text.endsWith("people") || it.text.endsWith("circles") }
+                    .minByOrNull { it.visibleBounds.top }?.visibleBounds?.top
+                ys += "${System.currentTimeMillis() - start}:${y ?: "-"}/${sheet ?: "-"}"
                 Thread.sleep(60)
             }
             report.append("$label: ${ys.joinToString(" ")}\n")
@@ -486,6 +489,23 @@ class StoreScreenshots {
         Thread.sleep(400)
         dragList("drag just after switching")
         Thread.sleep(1_000)
+        // A slower pull down from the list: the sheet should come down with it.
+        val count2 = device.findObjects(By.textEndsWith("circles")).minByOrNull { it.visibleBounds.top }?.visibleBounds
+        if (count2 != null && count2.top > device.displayHeight / 3) {
+            // The quick drags brought the sheet down: pull it up again first.
+            device.swipe(count2.centerX(), count2.centerY(), count2.centerX(), device.displayHeight / 8, 40)
+            Thread.sleep(1_500)
+        }
+        val sam2 = waitFor("Sam").visibleBounds
+        mark("slow pull down")
+        device.swipe(sam2.centerX(), sam2.centerY(), sam2.centerX(), sam2.centerY() + 400, 80)
+        track("slow pull down")
+        if (device.hasObject(By.text("Rename"))) { device.pressBack(); Thread.sleep(800) }
+        val count3 = device.findObjects(By.textEndsWith("circles")).minByOrNull { it.visibleBounds.top }?.visibleBounds
+        if (count3 != null && count3.top > device.displayHeight / 3) {
+            device.swipe(count3.centerX(), count3.centerY(), count3.centerX(), device.displayHeight / 8, 40)
+            Thread.sleep(1_500)
+        }
         waitForHome().click()
         device.wait(Until.hasObject(By.desc("Close")), 5_000)
         Thread.sleep(800)
