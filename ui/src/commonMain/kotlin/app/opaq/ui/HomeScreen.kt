@@ -647,30 +647,64 @@ fun HomeScreen(
     }
 
     reviewing?.let { req ->
-        val info = AvatarInfo(req.pubkey, req.name.ifBlank { "?" }, null, null, false)
-        val known = state.contacts[req.pubkey]?.verified == true
-        var matches by remember(req.id) { mutableStateOf(known) }
-        ConfirmSheet(
-            title = "Let ${req.name.ifBlank { "this person" }} join?",
-            text = "They used your invite. If you approve, they'll see everyone in this circle and everyone will see them.",
-            confirm = "Approve",
-            confirmEnabled = matches,
-            dismiss = "Deny",
-            onConfirm = { reviewing = null; gate.require { if (!known) actions.setVerified(req.pubkey, true); haptics.confirm(); actions.approve(req.id) } },
+        ApproveSheet(
+            req = req,
+            known = state.contacts[req.pubkey]?.verified == true,
+            onApprove = { verify ->
+                reviewing = null
+                gate.require {
+                    if (verify) actions.setVerified(req.pubkey, true)
+                    haptics.confirm()
+                    actions.approve(req.id)
+                }
+            },
+            onDeny = { haptics.reject(); actions.deny(req.id); reviewing = null },
             // Swiping the sheet away, back or tapping outside only closes it; the request stays pending.
             onDismiss = { reviewing = null },
-            onSecondary = { haptics.reject(); actions.deny(req.id); reviewing = null },
-            header = { Avatar(info, size = 72.dp) },
+        )
+    }
+}
+
+/**
+ * Someone used an invite and asks to join. Like the join screen: comparing device codes and
+ * tapping "The codes match" marks them verified; "Approve without checking" lets them in
+ * unverified (they can be checked later from their profile). Deny turns them away.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApproveSheet(req: JoinRequest, known: Boolean, onApprove: (verify: Boolean) -> Unit, onDeny: () -> Unit, onDismiss: () -> Unit) {
+    val name = req.name.ifBlank { "this person" }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Avatar(AvatarInfo(req.pubkey, req.name.ifBlank { "?" }, null, null, false), size = 72.dp)
+            }
+            Text("Let $name join?", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "If you let them in, they'll see everyone in this circle and everyone will see them.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             InfoCard {
                 Caption("Their device code")
                 Mono(DeviceCode.full(req.pubkey), size = 17, color = MaterialTheme.colorScheme.onSurface, weight = FontWeight.Medium)
                 Caption(
                     if (known) "You've verified this person before."
-                    else "Check it matches the code on their screen, in person or on a call. Anyone who got hold of your link could be asking.",
+                    else "Ask them to read out the code on their screen. If it's the same, the request really came from them.",
                 )
             }
-            if (!known) SwitchRow("Their code matches", null, matches) { matches = it }
+            Spacer(Modifier.height(4.dp))
+            if (known) {
+                PrimaryButton("Approve", { onApprove(false) })
+            } else {
+                PrimaryButton("The codes match", { onApprove(true) })
+                TonalButton("Approve without checking", { onApprove(false) }, Modifier.fillMaxWidth())
+                Caption("If you approve without checking, they won't be marked as verified. You can compare codes later from their profile.")
+            }
+            TextButton(onClick = onDeny, modifier = Modifier.fillMaxWidth()) { Text("Deny", color = MaterialTheme.colorScheme.error) }
         }
     }
 }

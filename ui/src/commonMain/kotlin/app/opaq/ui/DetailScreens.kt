@@ -540,7 +540,9 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                         var showLongerLink by remember { mutableStateOf(false) }
                         val uses = invite?.usedBy?.size ?: 0
                         val max = invite?.maxUses ?: 1
-                        Text("Have them scan this with Opaq", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Kept short (#201): the QR code, one line about it, your code, and the buttons.
+                        // Checking the code is explained on the other phone, where it's done.
+                        Spacer(Modifier.height(4.dp))
                         // QR codes need dark modules on a light background, in both themes.
                         Surface(color = Color.White, shape = RoundedCornerShape(24.dp), shadowElevation = 2.dp) {
                             Image(
@@ -551,32 +553,26 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                                 modifier = Modifier.padding(20.dp).size(232.dp),
                             )
                         }
-                        val works = if (max > 1) "Works for up to $max people" else "Works once"
-                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.")
+                        val works = if (max > 1) "works for $max people" else "works once"
+                        val usage = when {
+                            max > 1 && uses > 0 -> "used by $uses"
+                            uses > 0 || invite?.used == true -> "used"
+                            else -> null
+                        }
                         Caption(
-                            when {
-                                max > 1 -> "Used by $uses of $max people"
-                                uses > 0 || invite?.used == true -> "Used. Create a new invite for anyone else."
-                                else -> "Not used yet"
-                            },
+                            listOfNotNull("Scan with Opaq", works, "expires in ${if (hours == 1) "1 hour" else "24 hours"}", usage).joinToString(" · "),
+                            textAlign = TextAlign.Center,
                         )
-                        InfoCard {
-                            Caption("Your device code")
-                            Mono(DeviceCode.full(me), size = 17, color = MaterialTheme.colorScheme.onSurface, weight = FontWeight.Medium)
-                            Caption("If you send the link instead, read this out to them on a call. Opaq shows them the code from the link, so they can check it's the same.")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Caption("Your code")
+                            Mono(DeviceCode.full(me), size = 15, color = MaterialTheme.colorScheme.onSurface, weight = FontWeight.Medium)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TonalButton("Share link", { platform.shareText(InviteLinks.shareText(circle.name, shared), "Share invite link") }, Modifier.weight(1f), icon = AppIcons.Share)
                             TonalButton("Copy", { platform.copyToClipboard("Opaq invite", InviteLinks.webLink(shared)) }, Modifier.weight(1f))
                         }
                         if (invite?.details != null && !invite.detailsOnRelay) {
-                            Caption("Waiting for a connection. The link works once your phone has been online.", textAlign = TextAlign.Center)
-                        }
-                        if (short != null) {
-                            // Older versions of Opaq can't open short links; the long one still works everywhere.
-                            TextButton(onClick = { showLongerLink = true }) {
-                                Text("Compatibility issues?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            Caption("Waiting for a connection", textAlign = TextAlign.Center)
                         }
                         if (showLongerLink) {
                             ConfirmSheet(
@@ -591,12 +587,18 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                                 onDismiss = { showLongerLink = false },
                             )
                         }
-                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.")
-                        if (secret != null) {
-                            TextButton(
-                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite cancelled") } },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Cancel this invite", color = MaterialTheme.colorScheme.error) }
+                        // Two quiet links side by side: the longer link for older versions, and cancelling.
+                        Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                            if (short != null) {
+                                TextButton(onClick = { showLongerLink = true }) {
+                                    Text("Compatibility issues?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (secret != null) {
+                                TextButton(onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite cancelled") } }) {
+                                    Text("Cancel invite", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }

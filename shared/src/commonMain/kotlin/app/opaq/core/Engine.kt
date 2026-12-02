@@ -1801,6 +1801,7 @@ class Engine(
         }
         // Decided inside the update, so two requests at once can't both take the last use.
         var refusal: String? = null
+        var asked: JoinRequest? = null
         update { st ->
             val inv = st.invites.firstOrNull { it.secret == invite.secret } ?: return@update st
             refusal = when {
@@ -1813,6 +1814,7 @@ class Engine(
             }
             if (refusal != null) return@update st
             val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, body.name.take(40), now(), secret = inv.secret.takeIf { inv.v >= 2 })
+            asked = req
             val usedBy = inv.usedBy + body.from
             st.copy(
                 joinRequests = st.joinRequests + req,
@@ -1821,6 +1823,12 @@ class Engine(
         }
         refusal?.let { reason ->
             if (refusalAllowed(body.from)) sendRefusal(invite.circleId, body.from, invite.secret.takeIf { invite.v >= 2 }, reason)
+        }
+        // Whoever made the invite (the admin or a manager) is told, so the request doesn't sit
+        // unseen: they let them in or not from the app.
+        asked?.let { req ->
+            val circle = state.value.circles.firstOrNull { it.id == req.circleId }?.name ?: "your circle"
+            _notices.tryEmit(Notice("${req.name.ifBlank { "Someone" }} wants to join $circle", "Open Opaq to check their code and let them in.", Notice.JOIN))
         }
     }
 
@@ -2312,6 +2320,8 @@ data class Notice(val title: String, val text: String, val kind: String = CIRCLE
         const val CIRCLE = "circle"
         /** Someone arrived at or left an alert area (#151). */
         const val PLACE = "place"
+        /** Someone used an invite and is waiting to be let in. */
+        const val JOIN = "join"
     }
 }
 

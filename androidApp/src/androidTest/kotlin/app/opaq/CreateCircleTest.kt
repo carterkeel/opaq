@@ -285,7 +285,10 @@ class CreateCircleTest {
             typePin("PIN")
             waitFor("Continue").click()
         }
-        waitFor("Used by 0 of 10 people")
+        device.wait(Until.findObject(By.textContains("works for 10 people")), 20_000) ?: run {
+            logScreen()
+            error("the invite screen didn't say it works for 10 people")
+        }
         shot("invite")
         // The buttons are below the QR code. Cancel the invite early: back to "Create invite".
         device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 4, 30)
@@ -299,7 +302,7 @@ class CreateCircleTest {
         // Closed with Cancel: copying would put Android's clipboard bubble over the buttons below.
         waitFor("Cancel").click()
         device.wait(Until.gone(By.text("Try a longer link")), 10_000)
-        scrollTo("Cancel this invite").click()
+        scrollTo("Cancel invite").click()
         waitFor("Create invite")
         device.pressBack()
 

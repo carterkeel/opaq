@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
@@ -144,9 +145,13 @@ class ShortInviteTest {
         assertEquals("Family", found.invite.cn)
         assertEquals("Mom", found.invite.n)
 
+        // Mom gets a notification to let Ben in.
+        val notice = async { mom.notices.first { it.kind == Notice.JOIN } }
+        testScheduler.runCurrent()
         ben.acceptInvite(found.invite)
         network.flush()
         assertEquals(listOf(ben.myPubkey), mom.state.value.joinRequests.map { it.pubkey })
+        assertEquals("Ben wants to join Family", notice.await().title)
 
         // The same link can be opened again later.
         assertIs<InviteLookup.Found>(lookUp(ben, InviteLinks.decodeShort(link)!!))
