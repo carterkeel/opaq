@@ -155,7 +155,8 @@ class ProtocolTest {
             web.substring(0, web.length - 20) + "\u200B" + web.takeLast(20),
         ).forEach { text -> assertEquals(data, InviteLinks.decode(text), text) }
         assertNull(InviteLinks.problem(web))
-        assertTrue(InviteLinks.shareText("Family", link).endsWith("\n$web"), "the link ends the message")
+        assertTrue(InviteLinks.shareText("Family", link).endsWith(": $web"), "the link ends the message, on the same line")
+        assertTrue("\n" !in InviteLinks.shareText("Family", link), "one line")
     }
 
     @Test

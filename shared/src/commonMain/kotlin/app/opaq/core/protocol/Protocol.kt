@@ -514,12 +514,12 @@ object InviteLinks {
     }
 
     /**
-     * The message the Share button sends. The link is alone on the last line with nothing after
-     * it, so chat apps that make links tappable take all of it, and if one doesn't, the whole
-     * message can still be pasted into Opaq, which finds the invite in it.
+     * The message the Share button sends: one line, ending with the link and nothing after it, so
+     * chat apps that make links tappable take all of it, and if one doesn't, the whole message
+     * can still be pasted into Opaq, which finds the invite in it.
      */
     fun shareText(circleName: String, link: String): String =
-        "Join my circle \"$circleName\" on Opaq. Tap the link, or copy this whole message into Opaq under Join a circle:\n\n${webLink(link)}"
+        "Join my circle \"$circleName\" on Opaq. Tap the link, or copy this whole message into Opaq under Join a circle: ${webLink(link)}"
     private val json = Json { ignoreUnknownKeys = true }
 
     fun encode(data: InviteData): String =
