@@ -321,8 +321,7 @@ private fun IosRoot() {
     val link by app.incomingLink.collectAsState()
     val authorization by location.authorization.collectAsState()
     val message by platform.message.collectAsState()
-    val showIndicator by location.showIndicator.collectAsState()
-    val sharingSettings = remember(authorization, showIndicator) { platform.sharingSettings(location.hasAlways, showIndicator) }
+    val sharingSettings = remember(authorization) { platform.sharingSettings(location.hasAlways) }
     val state by app.engine.state.collectAsState()
     // Ask about notifications once someone can join or leave, after the location prompt (iOS shows
     // one system prompt at a time).
