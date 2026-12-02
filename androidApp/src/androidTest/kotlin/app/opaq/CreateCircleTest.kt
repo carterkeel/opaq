@@ -321,7 +321,7 @@ class CreateCircleTest {
 
         // A short invite link (#195) nobody published: the join screen looks for it on the relays,
         // then says it couldn't find it.
-        waitFor("Invite")
+        waitForHome()
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/j#AUs3Qm2xVb9TpL4wYc8RnD3sFgH6jZ1aEuQ5"), context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
