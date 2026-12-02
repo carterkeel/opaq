@@ -136,4 +136,29 @@ class HistoryTest {
         assertTrue(segments[1].meters > 9_000, "about 11 km driven: ${segments[1].meters}")
         assertEquals(0.0, segments[0].meters)
     }
+
+    @Test
+    fun aGpsJumpDoesNotMakeTheAverageFasterThanTheTop() {
+        // A drive north at 25 m/s (about 56 mph), one update every 10 s, reporting its speed.
+        fun p(t: Long, lat: Double, acc: Float? = 8f, v: Float? = 25f) = HistoryPoint(t0 + t, lat, -87.6, Activity.DRIVING, acc, v)
+        val step = 25.0 * 10 / 111_195.0                     // degrees of latitude in 10 s
+        val points = (0..30).map { p(it * 10L, 41.0 + it * step) }.toMutableList()
+        points[10] = p(100, 41.0 + 10 * step + 0.02, v = null)      // a fix 2.2 km off, and back
+        points[20] = p(200, 41.0 + 20 * step + 0.01, acc = 900f, v = null)  // a rough network fix
+        val drive = HistorySegments.build(points).single()
+        val top = drive.topSpeed!!
+        val average = drive.averageSpeed!!
+        assertEquals(25f, top, 0.01f)
+        assertTrue(average <= top, "average $average is never over the top speed $top")
+        assertTrue(average > 20f, "about the speed driven: $average")
+        // 7.5 km driven; the 500 m round each jump is left out with it, never doubled.
+        assertTrue(drive.meters in 6_800.0..7_600.0, "the jumps aren't counted as distance: ${drive.meters}")
+    }
+
+    @Test
+    fun aShortBlipHasNoAverage() {
+        fun p(t: Long, lat: Double) = HistoryPoint(t0 + t, lat, -87.6, Activity.DRIVING, 8f, 20f)
+        val drive = HistorySegments.build(listOf(p(0, 41.0), p(10, 41.002))).single()
+        assertEquals(null, drive.averageSpeed, "ten seconds is too little to give an average")
+    }
 }

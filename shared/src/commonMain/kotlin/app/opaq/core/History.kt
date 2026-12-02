@@ -165,16 +165,62 @@ data class HistorySegment(val activity: Activity, val start: Long, val end: Long
     /** Sharing was paused for this stretch (#156); it ends when the next update came. */
     val paused: Boolean get() = points.firstOrNull()?.p == true
 
-    /** Fastest speed kept for a drive, in m/s. */
-    val topSpeed: Float? get() = if (activity == Activity.DRIVING) points.mapNotNull { it.v }.maxOrNull() else null
+    /** Fastest speed kept for a drive, in m/s. A speed worked out across a GPS jump doesn't count. */
+    val topSpeed: Float? get() =
+        if (activity == Activity.DRIVING) points.mapNotNull { it.v }.filter { it <= HistorySegments.MAX_STEP_SPEED }.maxOrNull() else null
 
-    /** Distance over time for a drive, in m/s. */
-    val averageSpeed: Float? get() = if (activity == Activity.DRIVING && end > start && meters > 0) (meters / (end - start)).toFloat() else null
+    /**
+     * Distance over time for a drive, in m/s, counting only real travel ([HistorySegments.travelled]):
+     * a GPS jump or a rough network fix used to make it 140 mph next to a 60 mph top speed. Never
+     * more than the top speed, and nothing for less than half a minute of driving.
+     */
+    val averageSpeed: Float? get() {
+        if (activity != Activity.DRIVING) return null
+        val top = topSpeed
+        val (meters, seconds) = HistorySegments.travelled(points, HistorySegments.stepLimit(top))
+        if (seconds < 30 || meters <= 0) return null
+        val average = (meters / seconds).toFloat()
+        return if (top != null) minOf(average, top) else average
+    }
 }
 
 object HistorySegments {
     /** Moves or stops shorter than this are folded into what came before (GPS blips, traffic lights). */
     private const val MIN_SECONDS = 120L
+
+    /** Faster than this between two points (about 155 mph) is a GPS jump, not travel. The drawn path splits there too. */
+    const val MAX_STEP_SPEED = 70f
+
+    /** A point less accurate than this (a rough network fix) is left out of distances and speeds. */
+    const val MAX_ACCURACY_METERS = 50f
+
+    /**
+     * The fastest believable step: half as fast again as the top speed the phone reported (GPS
+     * speeds are steady even when positions jump), at least 15 m/s, and never over [MAX_STEP_SPEED].
+     */
+    fun stepLimit(top: Float?): Float = if (top == null) MAX_STEP_SPEED else (top * 1.5f).coerceIn(15f, MAX_STEP_SPEED)
+
+    /**
+     * Metres and seconds actually travelled through [points]: from one accurate point to the next,
+     * leaving out any step faster than [limit] (a jump to a wrong position and back would
+     * otherwise count twice, in seconds). Points without an accuracy (a path's recent points) count.
+     */
+    fun travelled(points: List<HistoryPoint>, limit: Float = MAX_STEP_SPEED): Pair<Double, Long> {
+        val good = points.filter { !it.p && (it.acc ?: 0f) <= MAX_ACCURACY_METERS }
+        var meters = 0.0
+        var seconds = 0L
+        for (i in 1 until good.size) {
+            val a = good[i - 1]
+            val b = good[i]
+            val dt = b.t - a.t
+            if (dt <= 0) continue
+            val d = MotionPolicy.distanceMeters(a.lat, a.lon, b.lat, b.lon)
+            if (d / dt > limit) continue
+            meters += d
+            seconds += dt
+        }
+        return meters to seconds
+    }
 
     fun build(all: List<HistoryPoint>): List<HistorySegment> {
         if (all.isEmpty()) return emptyList()
@@ -202,8 +248,9 @@ object HistorySegments {
             // A segment ends where the next begins, so the list has no gaps.
             val end = runs.getOrNull(i + 1)?.first()?.t ?: run.last().t
             val activity = run.groupingBy { it.a }.eachCount().maxByOrNull { it.value }!!.key
-            var meters = 0.0
-            for (j in 1 until run.size) meters += MotionPolicy.distanceMeters(run[j - 1].lat, run[j - 1].lon, run[j].lat, run[j].lon)
+            // Only real travel counts towards the distance: not GPS jumps or rough network fixes.
+            val top = if (activity == Activity.DRIVING) run.mapNotNull { it.v }.filter { it <= MAX_STEP_SPEED }.maxOrNull() else null
+            val meters = travelled(run, stepLimit(top)).first
             HistorySegment(activity, run.first().t, end, if (LocationHistory.moving(activity)) meters else 0.0, run)
         }
     }
