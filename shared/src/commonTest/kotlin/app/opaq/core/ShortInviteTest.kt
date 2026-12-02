@@ -75,6 +75,7 @@ class ShortInviteTest {
             app,
             web,
             "Join my circle \"Family\" on Opaq. Tap the link, or copy this whole message into Opaq under Join a circle:\n\n$web",
+            InviteLinks.shareText("Family", app),
             "opaq://j/$payload",
             payload,
             web.replace("#", "%23"),
