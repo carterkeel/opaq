@@ -2,11 +2,19 @@ package app.opaq.ios
 
 import app.opaq.ui.AppIcons
 import app.opaq.ui.BiometricResult
+import app.opaq.ui.PillSwipeHint
 import app.opaq.ui.PlatformBridge
 import app.opaq.ui.SettingItem
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import platform.CoreLocation.kCLAuthorizationStatusAuthorizedAlways
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -92,12 +100,29 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
         qrScanner.scan(presenter, onResult)
     }
 
-    // iOS has no persistent notification. The blue location pill is its sign that sharing is on
-    // (IosLocationService.showIndicator); hiding it also lets iOS freeze Opaq while still.
     override val diagnosticsHeader: String
         get() = "${OpaqIos.appVersion()} on iOS ${platform.UIKit.UIDevice.currentDevice.systemVersion}, ${platform.UIKit.UIDevice.currentDevice.model}"
 
-    override val sharingIndicatorText = "Settings → Sharing can show the blue location pill while you're sharing"
+    // iOS has no persistent notification: it shows location use at the top of the screen. On
+    // iPhones with a Dynamic Island that's a blue pill, which can be swiped away once location
+    // access is Always (IosLocationService.wantsSession); Settings → Sharing shows how.
+    override val sharingIndicatorText: String
+        get() = if (hasDynamicIsland()) "While you're sharing, a blue pill shows at the top of the screen. Settings → Sharing shows how to hide it"
+        else "While you're sharing, iOS shows the location arrow at the top of the screen"
+
+    override val sharingHint: @Composable () -> Unit = {
+        val authorization by location.authorization.collectAsState()
+        val island = remember { hasDynamicIsland() }
+        if (island) PillSwipeHint(needsAlways = authorization != kCLAuthorizationStatusAuthorizedAlways)
+    }
+
+    /**
+     * Whether this iPhone has a Dynamic Island: its safe area at the top (or the side, turned) is
+     * over 51 points. Notched iPhones have 44 to 50, older ones and iPads less.
+     */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun hasDynamicIsland(): Boolean =
+        keyWindow()?.safeAreaInsets?.useContents { maxOf(top, left, right) > 51.0 } ?: false
 
     // iOS lets apps cover their app-switcher snapshot, but not block screenshots.
     override val hideInRecentsDetail = "Blank Opaq's screen in the app switcher"
@@ -132,12 +157,8 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
         filePicker.open(presenter, onResult)
     }
 
-    /**
-     * Settings → Sharing rows: "Always" access keeps sharing going in the background, and the
-     * blue location pill can be hidden (iOS only allows that with Always access), at the cost of
-     * the background session that keeps Opaq running while the phone is still.
-     */
-    fun sharingSettings(hasAlways: Boolean, showIndicator: Boolean): List<SettingItem> = listOf(
+    /** Settings → Sharing rows: "Always" access keeps sharing going in the background. */
+    fun sharingSettings(hasAlways: Boolean): List<SettingItem> = listOf(
         SettingItem(
             "Allow all the time",
             if (hasAlways) "Granted. Sharing continues in the background and after a restart."
@@ -150,26 +171,15 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
                 UIApplication.sharedApplication.openURL(it, options = emptyMap<Any?, Any>(), completionHandler = null)
             }
         },
-        SettingItem(
-            "Show blue location pill",
-            when {
-                showIndicator -> "Shows at the top of the screen while Opaq shares in the background. It keeps sharing going while your phone is still."
-                hasAlways -> "Hidden. Nothing at the top of the screen shows that you're sharing, and iOS may stop Opaq while your phone is still, so others can see you offline."
-                else -> "iOS keeps showing it until location access is set to Always"
-            },
-            action = null,
-            checked = showIndicator,
-            onCheckedChange = location::setShowIndicator,
-            icon = AppIcons.Pill,
-        ),
     )
 
+    private fun keyWindow(): UIWindow? = UIApplication.sharedApplication.connectedScenes
+        .filterIsInstance<UIWindowScene>()
+        .flatMap { scene -> scene.windows.filterIsInstance<UIWindow>() }
+        .firstOrNull { it.isKeyWindow() }
+
     private fun topViewController(): UIViewController? {
-        val window = UIApplication.sharedApplication.connectedScenes
-            .filterIsInstance<UIWindowScene>()
-            .flatMap { scene -> scene.windows.filterIsInstance<UIWindow>() }
-            .firstOrNull { it.isKeyWindow() }
-        var top = window?.rootViewController
+        var top = keyWindow()?.rootViewController
         while (top?.presentedViewController != null) top = top.presentedViewController
         return top
     }

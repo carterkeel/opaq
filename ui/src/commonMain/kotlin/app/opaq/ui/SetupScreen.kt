@@ -258,7 +258,7 @@ private fun ColumnScope.CircleStep(actions: Actions, onCreated: (String) -> Unit
  * The last step: everything sharing depends on, in one short checklist (#158) that fits without
  * scrolling: location access, the phone settings that keep it going in the background (#131; on
  * Android "Allow all the time" and no battery saver) and sharing itself, each ticked once done.
- * Optional switches (like iOS's blue pill) stay in Settings. The buttons stay at the bottom.
+ * Optional switches stay in Settings. The buttons stay at the bottom.
  */
 @Composable
 private fun LocationStep(
