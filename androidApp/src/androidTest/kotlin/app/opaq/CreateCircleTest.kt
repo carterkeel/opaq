@@ -187,6 +187,8 @@ class CreateCircleTest {
                 Thread.sleep(500)
             }
         }
+        device.findObject(By.text(text))?.let { return it }
+        shot("failed-scroll-" + text.replace(' ', '-').lowercase())
         return waitFor(text, 2_000)
     }
 
