@@ -7,6 +7,7 @@ import app.opaq.core.crypto.constantTimeEquals
 import app.opaq.core.crypto.hexToBytes
 import app.opaq.core.crypto.toHex
 import app.opaq.core.model.RELAY_DEFAULTS_CHANGES
+import app.opaq.core.model.DEFAULT_RELAYS
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
 import app.opaq.core.model.THEME_DARK
@@ -47,6 +48,8 @@ import app.opaq.core.protocol.DirectMessages
 import app.opaq.core.protocol.EpochBody
 import app.opaq.core.protocol.InviteData
 import app.opaq.core.protocol.InviteLinks
+import app.opaq.core.protocol.InviteDetailsBody
+import app.opaq.core.protocol.ShortInvite
 import app.opaq.core.protocol.Backups
 import app.opaq.core.protocol.JoinRefusedBody
 import app.opaq.core.protocol.JoinRequestBody
@@ -162,6 +165,23 @@ class Engine(
 
     private var tagIndex: Map<String, TagTarget> = emptyMap()
     private var inboxIndex: Map<String, InboxRef> = emptyMap()
+
+    /** A short invite link being looked up (#195), and the details events found for it so far. */
+    private class Lookup(val short: ShortInvite) {
+        val events = mutableListOf<Event>()
+    }
+
+    /** Short links being looked up, by details tag. Memory only; guarded by [lookupMutex]. */
+    private val lookups = HashMap<String, Lookup>()
+    private val lookupMutex = Mutex()
+
+    /** While a short link is looked up, the default relays are used too: a short link names none. */
+    @kotlin.concurrent.Volatile
+    private var lookingUp = false
+
+    /** Details tags we listen on: our own invites' until a relay has them, and lookups'. */
+    @kotlin.concurrent.Volatile
+    private var detailsIndex: Set<String> = emptySet()
     private val seen = LinkedHashSet<String>()
 
     private val _recovery = MutableStateFlow<Recovery?>(null)
@@ -276,6 +296,7 @@ class Engine(
         endHandovers()
         pruneHistory()
         memberDuties()
+        resendInviteDetails()
         refreshSubscriptions()
         publishProfileIfDue()
     }
@@ -430,11 +451,26 @@ class Engine(
         refreshSubscriptions()
     }
 
-    /** The user's relays, plus relays an invite asked for while that join is still in progress. */
+    /**
+     * The user's relays, plus relays an invite asked for while that join is still in progress, and
+     * the default relays while a short invite link is looked up (#195).
+     */
     private fun effectiveRelays(): List<String> {
         testRelays?.let { test -> return test.mapNotNull { RelayUrls.clean(it) }.distinct() }
         val s = state.value
-        return (s.relays + s.pendingJoins.flatMap { it.relays }).mapNotNull { RelayUrls.clean(it) }.distinct()
+        val lookup = if (lookingUp) DEFAULT_RELAYS else emptyList()
+        return (s.relays + s.pendingJoins.flatMap { it.relays } + lookup).mapNotNull { RelayUrls.clean(it) }.distinct()
+    }
+
+    /**
+     * Whether invites get a short link (#195): its details go on the relays and the joiner's phone
+     * looks for them on its own and the default relays, so at least one of ours must be a default
+     * one. Someone using only their own relays gets the long link, and nothing is published.
+     */
+    private fun shortLinksPossible(): Boolean {
+        if (testRelays != null) return true
+        val defaults = DEFAULT_RELAYS.mapNotNull { RelayUrls.clean(it) }.toSet()
+        return state.value.relays.mapNotNull { RelayUrls.clean(it) }.any { it in defaults }
     }
 
     private fun torProxy(): SocksProxy? = if (state.value.useTor) SocksProxy("127.0.0.1", TOR_SOCKS_PORT) else null
@@ -639,19 +675,124 @@ class Engine(
         require(canInvite(circle)) { "Only the circle admin and managers can invite" }
         val secret = PlatformCrypto.randomBytes(16).toHex()
         val expires = now() + hours * 3600L
-        val invite = Invite(secret, circleId, expires, v = 2, maxUses = if (multiUse) Invite.MAX_USES else 1)
+        val data = InviteLinks.signed(identity, InviteData(k = myPubkey, n = s.myName, r = s.relays, c = circleId, cn = circle.name, s = secret, e = expires))
+        // The short link's details (#195), published where only someone with the link can find them.
+        val details = if (shortLinksPossible()) InviteLinks.detailsEvent(identity, data, cancelled = false, now = now()) else null
+        val invite = Invite(
+            secret, circleId, expires, v = 2, maxUses = if (multiUse) Invite.MAX_USES else 1,
+            details = details?.let { json.encodeToString(Event.serializer(), it) },
+        )
         update { it.copy(invites = it.invites + invite) }
         refreshSubscriptions()
-        val data = InviteData(k = myPubkey, n = s.myName, r = s.relays, c = circleId, cn = circle.name, s = secret, e = expires)
-        return InviteLinks.encode(InviteLinks.signed(identity, data))
+        // Queued if no relay is connected yet; housekeeping sends it again until a relay has it.
+        details?.let { pool.publish(it) }
+        return InviteLinks.encode(data)
     }
 
     /**
-     * Stops an invite working before it expires. Anyone who tries it afterwards is told it was
-     * cancelled. Requests already received stay, to approve or deny.
+     * The short link for one of our invites (#195), or null if it only has the long one. The link
+     * is usable once [Invite.detailsOnRelay].
      */
-    suspend fun cancelInvite(secret: String) = update { s ->
-        s.copy(invites = s.invites.map { if (it.secret == secret) it.copy(cancelled = true) else it })
+    fun shortLink(invite: Invite): String? = if (invite.details != null) InviteLinks.short(invite.secret, myPubkey) else null
+
+    /**
+     * Stops an invite working before it expires. Anyone who tries it afterwards is told it was
+     * cancelled, and its short link says so as soon as it's opened. Requests already received stay,
+     * to approve or deny.
+     */
+    suspend fun cancelInvite(secret: String) {
+        val t = now()
+        val invite = state.value.invites.firstOrNull { it.secret == secret }
+        val cancelled = invite?.details?.takeIf { invite.expiresAt > t }
+            ?.let { runCatching { json.decodeFromString(Event.serializer(), it) }.getOrNull() }
+            ?.let { InviteLinks.openDetails(it, ShortInvite(secret, InviteLinks.fingerprint(myPubkey))) }
+            ?.let { InviteLinks.detailsEvent(identity, it.invite, cancelled = true, now = t) }
+        update { s ->
+            s.copy(
+                invites = s.invites.map {
+                    when {
+                        it.secret != secret -> it
+                        cancelled != null -> it.copy(cancelled = true, details = json.encodeToString(Event.serializer(), cancelled), detailsOnRelay = false)
+                        else -> it.copy(cancelled = true)
+                    }
+                },
+            )
+        }
+        if (cancelled != null) {
+            refreshSubscriptions()
+            pool.publish(cancelled)
+        }
+    }
+
+    /**
+     * Finds the invite behind a short link (#195) on the relays: ours and the default ones. Waits
+     * up to [waitMillis] for them, and a moment longer once found in case a slower relay has a
+     * newer copy (a cancellation). Every copy is checked: signed by the inviter, for this secret,
+     * from the key the link's fingerprint names. Anything else under the same tag is ignored.
+     */
+    suspend fun findInvite(short: ShortInvite, waitMillis: Long = 12_000): InviteLookup {
+        checkReady()
+        fun result(b: InviteDetailsBody) = if (b.cancelled) InviteLookup.Cancelled(b.invite) else InviteLookup.Found(b.invite)
+        // Our own invite: answered from what this phone published.
+        state.value.invites.firstOrNull { it.secret == short.secret }?.details
+            ?.let { runCatching { json.decodeFromString(Event.serializer(), it) }.getOrNull() }
+            ?.let { InviteLinks.openDetails(it, short) }
+            ?.let { return result(it) }
+        val tag = InviteLinks.detailsTag(short.secret)
+        val lookup = Lookup(short)
+        lookupMutex.withLock {
+            lookups[tag] = lookup
+            lookingUp = true
+        }
+        pool.setRelays(effectiveRelays())
+        refreshSubscriptions()
+        try {
+            var waited = 0L
+            var foundAt = -1L
+            while (true) {
+                val best = lookupMutex.withLock { lookup.events.toList() }.mapNotNull { InviteLinks.openDetails(it, short) }
+                    // The newest; a cancellation wins a tie, since it's only ever made after.
+                    .maxWithOrNull(compareBy({ it.ts }, { it.cancelled }))
+                val synced = pool.isSynced(SUB_INVITES)
+                if (best != null) {
+                    if (foundAt < 0) foundAt = waited
+                    if (synced || waited - foundAt >= 1_500) return result(best)
+                } else {
+                    if (synced && waited >= 4_000) return InviteLookup.NotFound
+                    if (!relayConnected() && waited >= 6_000) return InviteLookup.Offline
+                }
+                if (waited >= waitMillis) return best?.let(::result) ?: if (relayConnected()) InviteLookup.NotFound else InviteLookup.Offline
+                delay(LOOKUP_STEP_MILLIS)
+                waited += LOOKUP_STEP_MILLIS
+            }
+        } finally {
+            lookupMutex.withLock {
+                lookups.remove(tag)
+                lookingUp = lookups.isNotEmpty()
+            }
+            pool.setRelays(effectiveRelays())
+            refreshSubscriptions()
+        }
+    }
+
+    /** Sends our open invites' short-link details again until a relay has them (#195). */
+    private suspend fun resendInviteDetails() {
+        val t = now()
+        state.value.invites.filter { it.details != null && !it.detailsOnRelay && it.expiresAt > t }.forEach { inv ->
+            runCatching { json.decodeFromString(Event.serializer(), inv.details!!) }.getOrNull()?.let { pool.publish(it, queueIfOffline = false) }
+        }
+    }
+
+    /** Details events arriving on a tag in [detailsIndex]: a lookup's, or our own invite's coming back. */
+    private suspend fun handleInviteDetails(event: Event) {
+        val tag = event.tag("p") ?: return
+        lookupMutex.withLock { lookups[tag]?.let { l -> if (l.events.none { it.id == event.id }) l.events += event } }
+        // Our own invite's details came back from a relay: it has them, so the short link works.
+        val mine = state.value.invites.firstOrNull {
+            !it.detailsOnRelay && it.details?.contains("\"${event.id}\"") == true && InviteLinks.detailsTag(it.secret) == tag
+        } ?: return
+        update { s -> s.copy(invites = s.invites.map { if (it.secret == mine.secret) it.copy(detailsOnRelay = true) else it }) }
+        refreshSubscriptions()
     }
 
     /**
@@ -1436,6 +1577,11 @@ class Engine(
 
     private suspend fun onEvent(relay: String, event: Event) {
         if (_recovery.value != null) return
+        // Short-link details (#195) aren't remembered as seen: the same link can be looked up again.
+        if (event.kind == Kinds.SEALED_DIRECT && event.tag("p") in detailsIndex) {
+            if (event.isValid()) handleInviteDetails(event)
+            return
+        }
         if (mutex.withLock { event.id in seen }) return
         // Remember an id only once the event checks out (id matches the content, signature is valid):
         // otherwise one relay sending a corrupted copy under a real id would block the real one.
@@ -1967,7 +2113,14 @@ class Engine(
         if (needIdentity) inboxes[myPubkey] = InboxRef(null, null)
         tagIndex = index
         inboxIndex = inboxes
+        // Short links (#195): our own invites' details until a relay has them, and links being looked up.
+        val detailTags = (
+            s.invites.filter { it.details != null && !it.detailsOnRelay && it.expiresAt > t }.map { InviteLinks.detailsTag(it.secret) } +
+                lookupMutex.withLock { lookups.keys.toList() }
+            ).distinct().sorted()
+        detailsIndex = detailTags.toSet()
         val subs = buildMap {
+            if (detailTags.isNotEmpty()) put(SUB_INVITES, listOf(Filter(kinds = listOf(Kinds.SEALED_DIRECT), tagP = detailTags)))
             // From the start of the hour a week ago, not the second: the filter then only changes when the
             // hourly tags do, instead of every minute, which made every relay replay a week of messages
             // each time and looked like abuse to relays that refuse the subscription.
@@ -2103,7 +2256,24 @@ class Engine(
         private const val SUB_DIRECT = "qm-dm"
         private const val SUB_CIRCLES = "qm-circles"
         private const val SUB_CONTROL = "qm-ctl"
+        private const val SUB_INVITES = "qm-inv"
+        private const val LOOKUP_STEP_MILLIS = 200L
     }
+}
+
+/** What a short invite link (#195) led to. */
+sealed interface InviteLookup {
+    /** The invite, checked. It may still have expired: [InviteData.e]. */
+    data class Found(val invite: InviteData) : InviteLookup
+
+    /** Whoever made it cancelled it. */
+    data class Cancelled(val invite: InviteData) : InviteLookup
+
+    /** Relays answered, but none had it: expired and dropped, or the inviter hasn't been online since. */
+    data object NotFound : InviteLookup
+
+    /** No relay could be reached. */
+    data object Offline : InviteLookup
 }
 
 /** Whether this phone is sending its location to a circle, and if not, why. */

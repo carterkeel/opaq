@@ -15,6 +15,7 @@ import app.opaq.core.protocol.DeviceCode
 import app.opaq.core.protocol.DirectMessages
 import app.opaq.core.protocol.Envelopes
 import app.opaq.core.protocol.InviteData
+import app.opaq.core.protocol.InviteDetailsBody
 import app.opaq.core.protocol.InviteLinks
 import app.opaq.core.protocol.InviteProblem
 import app.opaq.core.protocol.JoinRefusedBody
@@ -495,5 +496,15 @@ class ProtocolTest {
         assertEquals(Precision.CITY, city.precision)
         assertEquals(sampleLocation(), LocationPrecision.apply(sampleLocation(), Precision.EXACT))
         assertTrue(LocationPrecision.apply(sampleLocation(), Precision.EXACT, trail = false).points.isEmpty())
+    }
+
+    @Test
+    fun inviteDetailsBodyRoundTrips() {
+        val k = KeyPair.generate()
+        val invite = InviteData(v = 2, k = k.publicHex, n = "Mom", r = listOf("wss://nos.lol"), c = "c1", cn = "Family", s = "ab".repeat(16), e = 1_800_000_000, x = "cd".repeat(64))
+        for (cancelled in listOf(false, true)) {
+            val body = InviteDetailsBody(k.publicHex, 1_763_000_000, invite, cancelled)
+            assertEquals(body, Envelopes.open(Envelopes.seal(k, body, InviteLinks.DETAILS_SIZE)))
+        }
     }
 }
