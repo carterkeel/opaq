@@ -105,6 +105,20 @@ class PauseTest {
         assertNull(work.locationOf(office, me.me)?.status)
     }
 
+    /** A parked still update (an iPhone that may sleep until it moves) reaches the circle as parked. */
+    @Test
+    fun parkedUpdateArrivesParked() = runTest {
+        val me = Phone("Me")
+        val other = Phone("Other")
+        val id = circleWith(me, other, "Family")
+        val parked = loc(41.0).copy(speed = null, activity = Activity.STILL, status = MemberLocation.PARKED)
+        assertTrue(me.engine.publishLocation(parked))
+        sync(me, other)
+        val seen = other.locationOf(id, me.me)
+        assertEquals(MemberLocation.PARKED, seen?.status)
+        assertFalse(Engine.isOffline(seen, clock + 3 * 3600), "still shown hours later")
+    }
+
     @Test
     fun timedPausesEndOnTheirOwn() = runTest {
         val me = Phone("Me")

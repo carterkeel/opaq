@@ -17,7 +17,7 @@ object Format {
         else -> "${seconds / 86_400} d ago"
     }
 
-    fun isOffline(loc: MemberLocation?, now: Long): Boolean = loc == null || now - loc.time > Engine.OFFLINE_AFTER_SECONDS
+    fun isOffline(loc: MemberLocation?, now: Long): Boolean = Engine.isOffline(loc, now)
 
     /**
      * What the ring round someone's picture says: exact, approximate (neighbourhood or city), or
@@ -98,7 +98,8 @@ object Format {
         val age = (now - loc.time).coerceAtLeast(0)
         if (loc.status == MemberLocation.PAUSED) return "Sharing paused · ${ago(age)}"
         if (isOffline(loc, now)) {
-            val why = loc.status?.let { " ($it)" } ?: ""
+            // A parked phone that never came back is just offline; "low battery" says why.
+            val why = loc.status?.takeIf { it != MemberLocation.PARKED }?.let { " ($it)" } ?: ""
             return "Offline$why · last seen ${ago(age)}"
         }
         val stale = isMovingActivity(loc.activity) && age > 2 * MotionPolicy.MOVING_INTERVAL + 30

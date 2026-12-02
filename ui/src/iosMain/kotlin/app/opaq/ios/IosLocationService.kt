@@ -10,6 +10,7 @@ import platform.UIKit.UIApplication
 import app.opaq.core.Engine
 import app.opaq.core.MotionPolicy
 import app.opaq.core.model.LocationSample
+import app.opaq.core.model.MemberLocation
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +69,10 @@ import platform.darwin.dispatch_get_main_queue
  * within minutes of the phone going still and the circle saw it offline (#165). The session makes iOS
  * show the blue location pill, the counterpart of Android's persistent notification. People with
  * Always access can hide it in Settings ([setShowIndicator]); that also ends the session, so iOS
- * may then freeze Opaq while the phone is still. Significant-change monitoring makes iOS
+ * may then freeze Opaq while the phone is still. That's why the first still update after
+ * stopping is marked parked ([MemberLocation.PARKED]): the circle keeps showing the phone where it
+ * is for hours, not offline after 45 minutes, and the geofence below wakes Opaq as soon as it
+ * moves. Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
  * Two things stand in for Android's significant-motion sensor, so a walk or drive is noticed
@@ -106,6 +110,9 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /** Geofence around where the phone stopped; null until iOS hands it over. */
     private var monitor: CLMonitor? = null
+
+    /** The geofence round where the phone stopped is set, so leaving will wake Opaq: still updates go out as parked. */
+    private var stillRegionSet = false
 
     /** How far off [stillSpot] may be, in metres (its fix's accuracy). */
     private var stillSpotAccuracy = 0.0
@@ -174,10 +181,15 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             CLMonitorConfiguration.configWithMonitorName(MONITOR_NAME, dispatch_get_main_queue()) { m, event ->
                 if (event?.identifier == STILL_REGION && event.state == CLMonitoringState.CLMonitoringStateUnsatisfied) {
                     m?.removeConditionFromMonitoringWithIdentifier(STILL_REGION)
+                    stillRegionSet = false
                     onMovementHint()
                 }
             },
-        ) { m -> monitor = m }
+        ) { m ->
+            monitor = m
+            // Already still when it arrived (it comes a moment after a relaunch): set the geofence now.
+            if (highAccuracy == false && !stillRegionSet) placeStillRegion()
+        }
         // Follow sharing on/off and circles coming and going, like Android's service does.
         scope.launch(Dispatchers.Main) {
             engine.state
@@ -287,7 +299,13 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // than at the next interval: the relays never saw the missed one.
                 if (policy.shouldPublish(now) || (missed && engine.canPublishNow())) {
                     val battery = batteryPercent()
-                    val status = if (battery != null && battery <= 5) "low battery" else null
+                    // Still with the geofence set: iOS may freeze Opaq until the phone moves, so the circle
+                    // is told to keep showing us here rather than offline after 45 minutes.
+                    val status = when {
+                        battery != null && battery <= 5 -> "low battery"
+                        highAccuracy == false && stillRegionSet -> MemberLocation.PARKED
+                        else -> null
+                    }
                     policy.snapshot(battery, status, now)?.let { loc ->
                         policy.markPublished(now)
                         val sent = withContext(Dispatchers.Default) { runCatching { engine.publishLocation(loc) }.getOrDefault(false) }
@@ -318,6 +336,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         activityUpdatesOn = false
         walkingSince = null
         monitor?.removeConditionFromMonitoringWithIdentifier(STILL_REGION)
+        stillRegionSet = false
     }
 
     /**
@@ -420,6 +439,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             STILL_REGION,
             CLMonitoringState.CLMonitoringStateSatisfied,
         )
+        stillRegionSet = true
     }
 
     private fun adjustAccuracy() = setAccuracy(high = policy.wantsHighAccuracy(nowSeconds()))
@@ -428,7 +448,9 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /**
      * GPS while moving; the coarsest location iOS has (about 3 km, mostly from cell towers) while
-     * still, which keeps the app running for the still updates at far less battery than GPS (#165).
+     * still, at far less battery than GPS (#165). iOS may still freeze Opaq while the phone is
+     * still; the still update that goes out first is marked parked, so the circle keeps showing the
+     * phone here until the geofence wakes it.
      * Leaving the geofence, Core Motion, a significant location change or a coarse fix clearly
      * away from [stillSpot] switches back to GPS.
      */
@@ -440,7 +462,12 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         manager.distanceFilter = kCLDistanceFilterNone // see stillSpot
         stillSpot = if (high) null else policy.latest?.let { CLLocation(latitude = it.lat, longitude = it.lon) }
         stillSpotAccuracy = policy.latest?.accuracy?.toDouble() ?: 0.0
-        if (high) monitor?.removeConditionFromMonitoringWithIdentifier(STILL_REGION) else placeStillRegion()
+        if (high) {
+            monitor?.removeConditionFromMonitoringWithIdentifier(STILL_REGION)
+            stillRegionSet = false
+        } else {
+            placeStillRegion()
+        }
     }
 
     private fun batteryPercent(): Int? =

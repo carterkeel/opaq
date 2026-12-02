@@ -374,6 +374,16 @@ data class MemberLocation(
          * instead of them slowly going offline. Older versions show it as "Offline (paused)".
          */
         const val PAUSED = "paused"
+
+        /**
+         * [status] of a still update from a phone that may now be asleep until it moves: an
+         * iPhone that stopped and set a geofence where it is. iOS freezes Opaq while the phone is
+         * still, so the 5-minute still updates stop; the geofence wakes it as soon as it leaves.
+         * Viewers keep showing it there for [app.opaq.core.Engine.PARKED_OFFLINE_AFTER_SECONDS]
+         * instead of the usual 45 minutes. Older versions show it as a normal still update, then
+         * "Offline (parked)".
+         */
+        const val PARKED = "parked"
     }
 }
 
