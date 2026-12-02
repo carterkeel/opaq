@@ -24,6 +24,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.opaq.core.MotionPolicy
 import app.opaq.core.model.LocationSample
+import app.opaq.core.model.MemberLocation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -105,14 +106,6 @@ class LocationService : LifecycleService(), LocationListener {
                 .distinctUntilChanged()
                 .collect { policy.publishSoon(); wake.trySend(Unit) }
         }
-        // Someone in a circle asked where we are (#149): GPS now, and the fresh fix goes out at once.
-        lifecycleScope.launch {
-            app.engine.locationRequests.collect {
-                policy.requestRefresh(nowSeconds(), always = true)
-                adjustAccuracy()
-                wake.trySend(Unit)
-            }
-        }
 
         armMotionSensor()
         requestUpdates(highAccuracy = true)
@@ -138,7 +131,7 @@ class LocationService : LifecycleService(), LocationListener {
                 // than at the next interval: the relays never saw the missed one.
                 if (policy.shouldPublish(now) || (missed && app.engine.canPublishNow())) {
                     val battery = batteryPercent()
-                    val status = if (battery != null && battery <= 5) "low battery" else null
+                    val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
                     policy.snapshot(battery, status, now)?.let {
                         val sent = app.engine.publishLocation(it)
                         if (!sent && !missed) missedAt = now

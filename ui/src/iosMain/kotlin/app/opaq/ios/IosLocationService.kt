@@ -10,6 +10,7 @@ import platform.UIKit.UIApplication
 import app.opaq.core.Engine
 import app.opaq.core.MotionPolicy
 import app.opaq.core.model.LocationSample
+import app.opaq.core.model.MemberLocation
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
@@ -196,15 +197,6 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // Wake the loop too: while still it sleeps up to 30 s between checks.
                 .collect { policy.publishSoon(); wake.trySend(Unit) }
         }
-        // Someone in a circle asked where we are (#149): GPS now, and the fresh fix goes out at once.
-        scope.launch(Dispatchers.Main) {
-            engine.locationRequests.collect {
-                if (publishJob?.isActive != true) return@collect
-                policy.requestRefresh(nowSeconds(), always = true)
-                adjustAccuracy()
-                wake.trySend(Unit)
-            }
-        }
     }
 
     /**
@@ -289,7 +281,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // than at the next interval: the relays never saw the missed one.
                 if (policy.shouldPublish(now) || (missed && engine.canPublishNow())) {
                     val battery = batteryPercent()
-                    val status = if (battery != null && battery <= 5) "low battery" else null
+                    val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
                     policy.snapshot(battery, status, now)?.let { loc ->
                         policy.markPublished(now)
                         val sent = withContext(Dispatchers.Default) { runCatching { engine.publishLocation(loc) }.getOrDefault(false) }

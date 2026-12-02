@@ -1,5 +1,6 @@
 package app.opaq.core
 
+import app.opaq.core.crypto.toHex
 import app.opaq.core.model.Member
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_MIDNIGHT
@@ -76,6 +77,28 @@ class EngineTest {
         assertFalse(b.state.value.sharing, "sharing starts paused after a restore")
         assertTrue(b.state.value.setupDone)
         assertEquals(listOf(home), b.state.value.places, "place alerts come back too (#151)")
+    }
+
+    @Test
+    fun restoringABackupKeepsThisPhonesOwnPrivacySettings() = runTest {
+        // A backup doesn't carry Tor, Hide in recent apps, history length or diagnostic logs, so a
+        // restore keeps what this phone had rather than quietly turning Tor off and history on.
+        val a = engine()
+        a.setMyName("Mom")
+        a.setPin("2468")
+        val backup = a.exportBackup("correct horse battery")
+        val here = app.opaq.core.model.AppState(
+            identitySecretHex = app.opaq.core.crypto.KeyPair.generate().secret.toHex(),
+            useTor = true, hideInRecents = true, historyDays = 0, keepDiagnostics = false, setupDone = true,
+        )
+        val b = engine(MemoryStore().apply { data = kotlinx.serialization.json.Json.encodeToString(app.opaq.core.model.AppState.serializer(), here) })
+        b.importBackup(backup, "correct horse battery")
+        assertEquals(a.myPubkey, b.myPubkey)
+        val s = b.state.value
+        assertTrue(s.useTor, "Tor stays on")
+        assertTrue(s.hideInRecents, "Hide in recent apps stays on")
+        assertEquals(0, s.historyDays, "history stays off")
+        assertFalse(s.keepDiagnostics, "diagnostic logs stay off")
     }
 
     @Test

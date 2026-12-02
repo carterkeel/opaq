@@ -381,6 +381,9 @@ data class MemberLocation(
          * instead of them slowly going offline. Older versions show it as "Offline (paused)".
          */
         const val PAUSED = "paused"
+
+        /** [status] while the sender's battery is at 5% or less. Receivers drop any other status (#209). */
+        const val LOW_BATTERY = "low battery"
     }
 }
 
