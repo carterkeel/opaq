@@ -4,7 +4,6 @@ import app.opaq.core.crypto.KeyPair
 import app.opaq.core.crypto.Keys
 import app.opaq.core.crypto.PlatformCrypto
 import app.opaq.core.crypto.constantTimeEquals
-import app.opaq.core.crypto.fromBase64
 import app.opaq.core.crypto.hexToBytes
 import app.opaq.core.crypto.toHex
 import app.opaq.core.model.RELAY_DEFAULTS_CHANGES
@@ -1708,7 +1707,7 @@ class Engine(
         if (target.v2) {
             if (body.pub != event.pubkey) return
         } else if (CircleCrypto.profilePublisher(target.key, body.from, target.epoch).publicHex != event.pubkey) return
-        // Only a JPEG, the one format either app sends, reaches the image decoder (#212).
+        // Only a small JPEG, the kind either app sends, reaches the image decoder (#212, Photos.kt).
         val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS && isJpeg(it) }
         update { s ->
             val existing = s.profiles[body.from]
@@ -2374,16 +2373,6 @@ internal fun plausibleLocation(loc: MemberLocation): MemberLocation? {
         battery = loc.battery?.takeIf { it in 0..100 },
         status = loc.status?.takeIf { it == MemberLocation.PAUSED || it == MemberLocation.LOW_BATTERY },
     )
-}
-
-/** Whether a base64 profile photo is a JPEG, the only format either app sends (#212). */
-internal fun isJpeg(base64: String): Boolean {
-    val bytes = try {
-        base64.fromBase64()
-    } catch (_: IllegalArgumentException) {
-        return false
-    }
-    return bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
 }
 
 /**

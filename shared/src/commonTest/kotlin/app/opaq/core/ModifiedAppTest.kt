@@ -351,10 +351,18 @@ class ModifiedAppTest {
     }
 
     @Test
-    fun onlyJpegPhotosPass() {
-        assertTrue(isJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 16).toBase64()))
-        assertTrue(!isJpeg("not base64 at all!"))
-        assertTrue(!isJpeg(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()).toBase64()))
+    fun aPhotoClaimingAHugePictureIsDropped() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        clock += 10
+        publishProfileAs(b, id, "Ben", photo = SamplePhotos.ios.toBase64())
+        assertEquals(SamplePhotos.ios.toBase64(), a.engine.state.value.profiles[b.me]?.photo, "check: a real photo is kept")
+        clock += 10
+        // A few hundred bytes that say 20,000 px square: the decoder would set aside 1.6 GB for it.
+        publishProfileAs(b, id, "Ben2", photo = SamplePhotos.claiming(SamplePhotos.ios, 20_000, 20_000).toBase64())
+        val profile = a.engine.state.value.profiles[b.me]!!
+        assertEquals("Ben2", profile.name, "check: the profile arrived")
+        assertNull(profile.photo, "Ana's phone kept a photo that claims to be 20,000 px square")
     }
 
     @Test
