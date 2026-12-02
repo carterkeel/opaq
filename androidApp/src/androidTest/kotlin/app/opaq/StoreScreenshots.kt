@@ -458,8 +458,10 @@ class StoreScreenshots {
         fun dragList(label: String) {
             val sam = waitFor("Sam").visibleBounds
             mark(label)
-            device.swipe(sam.centerX(), sam.centerY(), sam.centerX(), sam.centerY() + 120, 60)
+            // Quick enough not to count as a long press.
+            device.swipe(sam.centerX(), sam.centerY(), sam.centerX(), sam.centerY() + 300, 12)
             track(label)
+            if (device.hasObject(By.text("Rename"))) { device.pressBack(); Thread.sleep(800) }
         }
         // The sheet pulled all the way up by its count line.
         val count = device.findObjects(By.textEndsWith("people")).minByOrNull { it.visibleBounds.top }!!.visibleBounds
