@@ -905,7 +905,7 @@ internal fun historyPieces(points: List<HistoryPoint>): List<List<HistoryPoint>>
         val gap = last != null && run {
             val dt = p.t - last.t
             val meters = MotionPolicy.distanceMeters(last.lat, last.lon, p.lat, p.lon)
-            dt > HISTORY_GAP_SECONDS || (dt > 0 && meters / dt > 70) || (dt <= 0 && meters > 500)
+            dt > HISTORY_GAP_SECONDS || (dt > 0 && meters / dt > app.opaq.core.HistorySegments.MAX_STEP_SPEED) || (dt <= 0 && meters > 500)
         }
         if (last == null || gap) pieces += mutableListOf(p) else pieces.last() += p
     }
