@@ -244,7 +244,7 @@ class Engine(
     /** A new install's state: a new identity and the current default relays. */
     private fun newState() = AppState(identitySecretHex = KeyPair.generate().secret.toHex(), relayDefaultsVersion = RELAY_DEFAULTS_CHANGES.size)
 
-    private fun decode(data: String): AppState? = runCatching { json.decodeFromString(AppState.serializer(), data) }.getOrNull()?.withNewDefaultRelays()
+    private fun decode(data: String): AppState? = runCatching { json.decodeFromString(AppState.serializer(), data) }.getOrNull()?.withNewDefaultRelays()?.withoutBadPhotos()
 
     val myPubkey: String get() = identity.publicHex
 
@@ -1296,7 +1296,7 @@ class Engine(
         if (_recovery.value == null) requireAuthorized()
         // Decrypting first means a wrong passphrase or damaged file changes nothing at all.
         val decrypted = Backups.toState(Backups.decrypt(text, passphrase))
-        val restored = decrypted.copy(
+        val restored = decrypted.withoutBadPhotos().copy(
             profileChangedAt = now(),
             consentAt = now(),
             // Keep this phone's PIN and log; record the restore.

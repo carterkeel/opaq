@@ -1,6 +1,7 @@
 package app.opaq.core
 
 import app.opaq.core.crypto.fromBase64
+import app.opaq.core.model.AppState
 
 /**
  * Checks on a profile photo from someone else's phone, before it reaches the image decoder (#212).
@@ -42,6 +43,20 @@ internal fun isJpeg(base64: String): Boolean {
         if (width !in 1..Photos.MAX_SIDE || height !in 1..Photos.MAX_SIDE) return false
     }
     return true
+}
+
+/**
+ * This state with every photo that fails [isJpeg] left out, so ones saved before the check, or
+ * restored from a crafted backup file, never reach the decoder either. Those people show their
+ * letter avatar until they send a photo that passes. Photos the apps make always pass.
+ */
+internal fun AppState.withoutBadPhotos(): AppState {
+    fun ok(photo: String?) = photo == null || isJpeg(photo)
+    if (ok(myPhoto) && profiles.values.all { ok(it.photo) }) return this
+    return copy(
+        myPhoto = myPhoto.takeIf { ok(it) },
+        profiles = profiles.mapValues { (_, p) -> if (ok(p.photo)) p else p.copy(photo = null) },
+    )
 }
 
 private fun startsJpeg(b: ByteArray, i: Int) =
