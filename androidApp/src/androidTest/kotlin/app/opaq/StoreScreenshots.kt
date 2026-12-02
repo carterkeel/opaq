@@ -221,7 +221,7 @@ class StoreScreenshots {
                 waitFor("Location history")
             }
             device.pressBack()
-            waitFor("Invite")
+            waitForHome()
         }
 
         if (want("circles")) {
@@ -233,7 +233,7 @@ class StoreScreenshots {
             shot("circles")
             device.click(device.displayWidth / 2, device.displayHeight * 2 / 3) // tap elsewhere: closes
             Thread.sleep(1_000)
-            waitFor("Invite")
+            waitForHome()
         }
 
         if (want("group")) {
@@ -252,13 +252,13 @@ class StoreScreenshots {
 
         if (want("invite")) {
             // Invite with its QR code.
-            waitFor("Invite").click()
+            openInvite()
             waitFor("Create invite").click()
             device.wait(Until.hasObject(By.textContains("Share link")), 15_000)
             Thread.sleep(2_000)
             shot("invite")
             device.pressBack()
-            waitFor("Invite")
+            waitForHome()
         }
 
         if (!want("dark-map", "dark-people", "dark-history", "dark-place")) return
@@ -291,7 +291,7 @@ class StoreScreenshots {
             device.pressBack()
             waitFor("Location history")
             device.pressBack()
-            waitFor("Invite")
+            waitForHome()
         }
 
         if (want("dark-place")) {
@@ -487,7 +487,7 @@ class StoreScreenshots {
         device.pressBack()
         waitFor("Appearance")
         device.pressBack()
-        waitFor("Invite")
+        waitForHome()
     }
 
     private fun drivePoints(end: Long, stepSeconds: Long, metersPerSecond: Double): List<Point> {
@@ -513,6 +513,16 @@ class StoreScreenshots {
         val dy = b.lat - a.lat
         val dx = (b.lon - a.lon) * cos(Math.toRadians(a.lat))
         return (Math.toDegrees(atan2(dx, dy)) + 360) % 360
+    }
+
+    /** Waits for the home map, known by its circle button. */
+    private fun waitForHome(timeoutMs: Long = 20_000): UiObject2 =
+        device.wait(Until.findObject(By.desc("Switch circle")), timeoutMs) ?: error("The home screen didn't appear within ${timeoutMs / 1000} s")
+
+    /** Opens the invite screen from the circle menu. */
+    private fun openInvite() {
+        waitForHome().click()
+        (device.wait(Until.findObject(By.textStartsWith("Invite to")), 10_000) ?: error("no Invite row in the circle menu")).click()
     }
 
     private fun waitFor(text: String, timeoutMs: Long = 20_000): UiObject2 =
