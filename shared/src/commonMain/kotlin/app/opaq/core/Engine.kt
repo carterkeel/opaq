@@ -4,6 +4,7 @@ import app.opaq.core.crypto.KeyPair
 import app.opaq.core.crypto.Keys
 import app.opaq.core.crypto.PlatformCrypto
 import app.opaq.core.crypto.constantTimeEquals
+import app.opaq.core.crypto.fromBase64
 import app.opaq.core.crypto.hexToBytes
 import app.opaq.core.crypto.toHex
 import app.opaq.core.model.RELAY_DEFAULTS_CHANGES
@@ -54,7 +55,6 @@ import app.opaq.core.protocol.Backups
 import app.opaq.core.protocol.JoinRefusedBody
 import app.opaq.core.protocol.JoinRequestBody
 import app.opaq.core.protocol.LeftBody
-import app.opaq.core.protocol.LocationRequestBody
 import app.opaq.core.protocol.LocationBody
 import app.opaq.core.protocol.ProfileBody
 import app.opaq.core.protocol.RemovedBody
@@ -64,6 +64,7 @@ import app.opaq.core.protocol.RosterBody
 import app.opaq.core.protocol.RosterCircle
 import app.opaq.core.protocol.RosterRequestBody
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -201,19 +202,6 @@ class Engine(
     /** Things worth a notification: someone joined or left a circle. The platform shows them. */
     val notices: SharedFlow<Notice> = _notices.asSharedFlow()
 
-    private val _locationRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
-
-    /**
-     * Someone in a circle we share with asked where we are (#149), by circle id. The sharing service
-     * takes a fresh fix and sends it at once, as a normal update.
-     */
-    val locationRequests: SharedFlow<String> = _locationRequests.asSharedFlow()
-
-    /** When we last asked each person (circle|pubkey), and when we last answered each person. Memory only. */
-    private val locationAsked = HashMap<String, Long>()
-    private val locationAnswered = HashMap<String, Long>()
-    private val locationAnswers = ArrayDeque<Long>()
-
     /** Until when the last correct PIN entry authorizes sensitive actions (memory only). */
     private var authorizedUntil = 0L
     /** Until when the last PIN (or face or fingerprint) entry still counts for one backup. */
@@ -345,7 +333,7 @@ class Engine(
     // -----------------------------------------------------------------------------------------
 
     suspend fun setMyName(name: String) {
-        val clean = name.trim().take(40)
+        val clean = cleanName(name)
         if (clean == state.value.myName) return
         update { it.copy(myName = clean, profileChangedAt = now()) }
         publishProfileIfDue()
@@ -859,6 +847,10 @@ class Engine(
         val req = state.value.joinRequests.firstOrNull { it.id == requestId } ?: return
         val circle = state.value.circles.firstOrNull { it.id == req.circleId } ?: return
         if (!canInvite(circle)) return
+        // Rosters over the limit are refused by every phone, so the circle would stop working (#205).
+        if (circle.members.none { it.pubkey == req.pubkey } && circle.members.size >= MAX_MEMBERS) {
+            throw IllegalStateException("This circle is full ($MAX_MEMBERS people)")
+        }
         val updated = circle.copy(
             members = circle.members.filterNot { it.pubkey == req.pubkey } + Member(req.pubkey, req.name),
             history = (circle.history + MembershipEvent(MembershipChange.JOINED, req.pubkey, req.name, by = myPubkey, at = now())).takeLast(HISTORY_SIZE),
@@ -1311,6 +1303,12 @@ class Engine(
             // Keep this phone's PIN and log; record the restore.
             pin = state.value.pin.takeIf { _recovery.value == null },
             securityLog = (state.value.securityLog.takeIf { _recovery.value == null }.orEmpty() + SecurityEvent(SecurityEventType.BACKUP_RESTORED, now(), deviceName)).takeLast(50),
+            // A backup doesn't carry these, so keep this phone's own choices too, rather than quietly
+            // turning Tor and "Hide in recent apps" off and history back on (each needs the PIN by hand).
+            useTor = if (_recovery.value == null) state.value.useTor else decrypted.useTor,
+            hideInRecents = if (_recovery.value == null) state.value.hideInRecents else decrypted.hideInRecents,
+            historyDays = if (_recovery.value == null) state.value.historyDays else decrypted.historyDays,
+            keepDiagnostics = if (_recovery.value == null) state.value.keepDiagnostics else decrypted.keepDiagnostics,
         )
         val keys = KeyPair(restored.identitySecretHex.hexToBytes())
         val recovering = _recovery.value != null
@@ -1606,6 +1604,10 @@ class Engine(
         val circle = state.value.circles.firstOrNull { it.id == circleId } ?: return
         if (body.circle != circleId || body.from == myPubkey || circle.members.none { it.pubkey == body.from }) return
         if (body.loc.time > now() + MAX_CLOCK_SKEW_SECONDS) return
+        // Only what a phone sends (#209, #210): impossible coordinates, accuracy or path drop the
+        // update; an impossible speed, heading or battery, or a status the app never sends (shown
+        // as "Offline (…)"), is left out of it.
+        val loc = plausibleLocation(body.loc) ?: return
         val seqKey = "$circleId|${body.from}"
         if (target.v2) {
             // Only the member can sign with the key named inside their signed body, and each
@@ -1616,19 +1618,19 @@ class Engine(
             // v1: the publisher key must be the one this member derives for this hour.
             if (CircleCrypto.publisher(target.key, body.from, CircleCrypto.slot(event.createdAt)).publicHex != event.pubkey) return
         }
-        update { s ->
+        updateLocations { s ->
             val current = s.locations[circleId].orEmpty()
             val existing = current[body.from]
-            if (!target.v2 && existing != null && existing.time >= body.loc.time) s
+            if (!target.v2 && existing != null && existing.time >= loc.time) s
             else if (target.v2 && body.seq <= (s.memberSeqs[seqKey] ?: 0L)) s
             else s.copy(
-                locations = s.locations + (circleId to (current + (body.from to body.loc))),
+                locations = s.locations + (circleId to (current + (body.from to loc))),
                 memberSeqs = if (target.v2) s.memberSeqs + (seqKey to body.seq) else s.memberSeqs,
             )
         }
-        if (state.value.locations[circleId]?.get(body.from) == body.loc) {
-            recordHistory(body.from, body.loc)
-            checkPlaces(circleId, body.from, body.loc)
+        if (state.value.locations[circleId]?.get(body.from) == loc) {
+            recordHistory(body.from, loc)
+            checkPlaces(circleId, body.from, loc)
         }
     }
 
@@ -1706,11 +1708,12 @@ class Engine(
         if (target.v2) {
             if (body.pub != event.pubkey) return
         } else if (CircleCrypto.profilePublisher(target.key, body.from, target.epoch).publicHex != event.pubkey) return
-        val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS }
+        // Only a JPEG, the one format either app sends, reaches the image decoder (#212).
+        val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS && isJpeg(it) }
         update { s ->
             val existing = s.profiles[body.from]
             if (existing != null && existing.updated >= body.ts) s
-            else s.copy(profiles = s.profiles + (body.from to MemberProfile(body.name.take(40), body.color, photo, body.ts)))
+            else s.copy(profiles = s.profiles + (body.from to MemberProfile(cleanName(body.name), body.color, photo, body.ts)))
         }
     }
 
@@ -1765,7 +1768,11 @@ class Engine(
 
     private suspend fun handleDirect(event: Event) {
         val ref = inboxIndex[event.tag("p") ?: return] ?: return
-        when (val body = DirectMessages.open(identity, event) ?: return) {
+        val body = DirectMessages.open(identity, event) ?: return
+        // An invite's own inbox only ever carries join requests to whoever made the invite, and
+        // anyone holding the link can write to it: nothing else is read from it there.
+        val allowed = ref.inviteSecret == null || body is JoinRequestBody || !INVITE_INBOX_JOIN_REQUESTS_ONLY
+        if (allowed) when (body) {
             is JoinRequestBody -> onJoinRequest(body, ref)
             is JoinRefusedBody -> onJoinRefused(body)
             is RosterBody -> onRoster(body.from, body.ts, body.circle, v2Body = false)
@@ -1774,7 +1781,7 @@ class Engine(
             is LeftBody -> onLeft(body)
             is RosterAckBody -> onRosterAck(body)
             is RosterRequestBody -> onRosterRequest(body, ref)
-            is LocationRequestBody -> onLocationRequest(body)
+            // Location requests (LocationRequestBody, sent by older versions) are no longer answered.
             else -> Unit
         }
         update { it.copy(seenEventIds = (it.seenEventIds + event.id).takeLast(500)) }
@@ -1812,7 +1819,7 @@ class Engine(
                 else -> null
             }
             if (refusal != null) return@update st
-            val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, body.name.take(40), now(), secret = inv.secret.takeIf { inv.v >= 2 })
+            val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, cleanName(body.name), now(), secret = inv.secret.takeIf { inv.v >= 2 })
             val usedBy = inv.usedBy + body.from
             st.copy(
                 joinRequests = st.joinRequests + req,
@@ -1824,25 +1831,23 @@ class Engine(
         }
     }
 
-    /** When each joiner was last sent a refusal, and every refusal in the past hour (memory only). */
-    private val refusedAt = mutableMapOf<String, Long>()
-    private val refusals = ArrayDeque<Long>()
-    private val refusalMutex = Mutex()
-
     /**
      * Replies to join requests that can't go ahead are rate-limited: one per person per
      * [REFUSAL_EVERY_SECONDS], and [MAX_REFUSALS_PER_HOUR] in all, so someone repeating requests
      * with a link (under one key or many) can't make this phone send a stream of messages.
      */
-    private suspend fun refusalAllowed(pubkey: String): Boolean = refusalMutex.withLock {
-        val t = now()
-        refusedAt.entries.removeAll { t - it.value >= REFUSAL_EVERY_SECONDS }
-        while (refusals.isNotEmpty() && t - refusals.first() >= 3600) refusals.removeFirst()
-        if (pubkey in refusedAt || refusals.size >= MAX_REFUSALS_PER_HOUR) return@withLock false
-        refusedAt[pubkey] = t
-        refusals.addLast(t)
-        true
-    }
+    private val refusalLimit = ReplyLimit(REFUSAL_EVERY_SECONDS, MAX_REFUSALS_PER_HOUR)
+
+    private suspend fun refusalAllowed(pubkey: String): Boolean = refusalLimit.allow(pubkey, now())
+
+    /**
+     * Telling someone outside a circle that they're out is limited the same way, with a count of
+     * its own so it can't use up the refusals real joiners need (#203).
+     */
+    private val outsiderReplyLimit = ReplyLimit(REFUSAL_EVERY_SECONDS, MAX_REFUSALS_PER_HOUR)
+
+    /** When each member ("circle|member") was last resent the roster because they asked (memory only). */
+    private val rosterResentAt = HashMap<String, Long>()
 
     /** Tells [to] their request to join [circleId] can't go ahead, on the invite's inbox (v2) or their key (v1). */
     private suspend fun sendRefusal(circleId: String, to: String, secret: String?, reason: String) {
@@ -1880,10 +1885,12 @@ class Engine(
         return true
     }
 
-    private suspend fun onRoster(from: String, ts: Long, rc: RosterCircle, v2Body: Boolean) {
+    private suspend fun onRoster(from: String, ts: Long, received: RosterCircle, v2Body: Boolean) {
         // A v2 roster must arrive as a v2 message (and v1 as v1), so neither can be misread as the other.
-        if ((rc.v >= 2) != v2Body) return
-        if (!validRoster(rc)) return
+        if ((received.v >= 2) != v2Body) return
+        if (!validRoster(received)) return
+        // Names as people will see them (#208).
+        val rc = received.copy(name = cleanName(received.name), members = received.members.map { it.copy(name = cleanName(it.name)) })
         val s = state.value
         val existing = s.circles.firstOrNull { it.id == rc.id }
         val pending = s.pendingJoins.firstOrNull { it.circleId == rc.id }
@@ -1908,6 +1915,9 @@ class Engine(
         // Within one key, rosters only add people (removal always rotates the key), so merge them.
         // That way an admin and a manager approving people at the same moment don't drop anyone.
         val members = if (!newEpoch && existing != null) (existing.members + rc.members).distinctBy { it.pubkey } else rc.members
+        // A manager's roster can't take the circle past the limit: every roster the admin sent
+        // afterwards would then be too big for anyone's phone to accept (#205).
+        if (!fromAdmin && members.size > MAX_MEMBERS) return
         if (members.none { it.pubkey == myPubkey }) {
             if (fromAdmin) forgetCircle(rc.id)
             return
@@ -1927,7 +1937,8 @@ class Engine(
         }
         val base = existing ?: Circle(id = rc.id, name = rc.name, keyHex = rc.key, epoch = rc.epoch, adminPubkey = rc.admin, members = members)
         val circle = base.copy(
-            name = rc.name,
+            // Only the admin names the circle; managers can only add people (#206).
+            name = if (fromAdmin) rc.name else base.name,
             members = members,
             adminPubkey = if (fromAdmin) rc.admin else base.adminPubkey,
             managers = if (fromAdmin) rc.managers else base.managers,
@@ -1986,12 +1997,20 @@ class Engine(
     private suspend fun onRosterRequest(body: RosterRequestBody, ref: InboxRef) {
         val c = state.value.circles.firstOrNull { it.id == body.circle } ?: return
         if (c.adminPubkey != myPubkey || c.version < 2 || c.stale) return
+        val t = now()
         if (c.members.any { it.pubkey == body.from }) {
+            // At most one resend per member every 10 minutes, whether or not they acknowledged the
+            // last one: asking and acknowledging in turn mustn't make this phone publish each time (#204).
+            val key = "${c.id}|${body.from}"
+            if (t - (rosterResentAt[key] ?: 0) < ROSTER_RESEND_SECONDS) return
             val recent = c.pendingAcks.firstOrNull { it.pubkey == body.from && it.epoch == c.epoch }
-            if (recent != null && now() - recent.lastSentAt < 600) return
+            if (recent != null && t - recent.lastSentAt < ROSTER_RESEND_SECONDS) return
+            rosterResentAt[key] = t
             sendRoster(c, listOf(body.from))
         } else if (ref.circleId == c.id) {
-            sendDirect(c, body.from, RemovedBody(myPubkey, now(), c.id, to = body.from, epoch = c.epoch + 1))
+            // Keys cost nothing, so the limit in all matters more than the one per key (#203).
+            if (!outsiderReplyLimit.allow(body.from, t)) return
+            sendDirect(c, body.from, RemovedBody(myPubkey, t, c.id, to = body.from, epoch = c.epoch + 1))
         }
     }
 
@@ -2010,46 +2029,6 @@ class Engine(
     }
 
     /** A member left: if we're the admin, remove them properly so the circle gets a new key. */
-    /**
-     * Asks [pubkey] in [circleId] for their location now (#149): a nudge to a phone that hasn't sent
-     * an update for a while. Their phone answers on its own if it's online and sharing exactly with
-     * the circle; they see nothing but their location going out. Returns false without sending if
-     * their latest update is under [LOCATION_REQUEST_AFTER_SECONDS] old, or we asked them less than
-     * [LOCATION_REQUEST_GAP_SECONDS] ago.
-     */
-    suspend fun requestLocation(circleId: String, pubkey: String): Boolean {
-        val c = state.value.circles.firstOrNull { it.id == circleId } ?: throw IllegalStateException("Circle not found")
-        if (pubkey == myPubkey || c.members.none { it.pubkey == pubkey }) throw IllegalStateException("They're not in this circle")
-        if (!c.confirmed) throw IllegalStateException("Start sharing with this circle first")
-        val t = now()
-        val key = "$circleId|$pubkey"
-        val last = state.value.locations[circleId]?.get(pubkey)
-        if (last != null && t - last.time < LOCATION_REQUEST_AFTER_SECONDS) return false
-        if (t - (locationAsked[key] ?: 0) < LOCATION_REQUEST_GAP_SECONDS) return false
-        locationAsked[key] = t
-        sendDirect(c, pubkey, LocationRequestBody(myPubkey, t, circleId))
-        return true
-    }
-
-    private fun onLocationRequest(body: LocationRequestBody) {
-        val s = state.value
-        val c = s.circles.firstOrNull { it.id == body.circle } ?: return
-        if (body.from == myPubkey || c.members.none { it.pubkey == body.from }) return
-        // Only while we're sharing exactly with them anyway: a request never turns sharing on, and
-        // never sends more than the circle is set to see.
-        if (!s.sharing || c.paused || !c.confirmed || c.precision != Precision.EXACT) return
-        val t = now()
-        // Relays keep direct messages, so an old request (or a replayed one) is ignored.
-        if (kotlin.math.abs(t - body.ts) > MAX_CLOCK_SKEW_SECONDS) return
-        // At most one answer per person every 2 minutes, and 20 an hour in all.
-        if (t - (locationAnswered[body.from] ?: 0) < LOCATION_REQUEST_GAP_SECONDS) return
-        while (locationAnswers.isNotEmpty() && t - locationAnswers.first() > 3600) locationAnswers.removeFirst()
-        if (locationAnswers.size >= LOCATION_ANSWERS_PER_HOUR) return
-        locationAnswered[body.from] = t
-        locationAnswers.addLast(t)
-        _locationRequests.tryEmit(c.id)
-    }
-
     private suspend fun onLeft(body: LeftBody) {
         val circle = state.value.circles.firstOrNull { it.id == body.circle } ?: return
         if (circle.adminPubkey != myPubkey || circle.members.none { it.pubkey == body.from }) return
@@ -2162,6 +2141,37 @@ class Engine(
             if (next != _state.value) {
                 _state.value = next
                 store.save(json.encodeToString(AppState.serializer(), next))
+                // That wrote any location change still waiting too.
+                pendingSave?.cancel()
+                pendingSave = null
+            }
+        }
+    }
+
+    /** Writes a location change made by [updateLocations], once [LOCATION_SAVE_MILLIS] have passed. */
+    private var pendingSave: Job? = null
+
+    /**
+     * Like [update], for received locations only (#211): the state changes at once, so the map shows
+     * every update, but it's written at most once every [LOCATION_SAVE_MILLIS]. Otherwise a member
+     * publishing every second would make this phone rewrite everything it stores every second. If the
+     * app is killed before the write, the last few seconds of others' locations come back from relays.
+     */
+    private suspend fun updateLocations(transform: (AppState) -> AppState) {
+        mutex.withLock {
+            if (_recovery.value != null) return
+            val next = transform(_state.value)
+            if (next == _state.value) return
+            _state.value = next
+            if (pendingSave != null) return
+            pendingSave = scope.launch {
+                delay(LOCATION_SAVE_MILLIS)
+                mutex.withLock {
+                    if (pendingSave == coroutineContext[Job]) {
+                        pendingSave = null
+                        if (_recovery.value == null) store.save(json.encodeToString(AppState.serializer(), _state.value))
+                    }
+                }
             }
         }
     }
@@ -2197,15 +2207,6 @@ class Engine(
 
         /** Updates claiming to be from further in the future than this are ignored. */
         const val MAX_CLOCK_SKEW_SECONDS = 10 * 60L
-
-        /** Asking one person for their location, and answering one person, at most this often (#149). */
-        const val LOCATION_REQUEST_GAP_SECONDS = 2 * 60L
-
-        /** Asking for someone's location is for a phone that's gone quiet: their update must be this old. */
-        const val LOCATION_REQUEST_AFTER_SECONDS = 5 * 60L
-
-        /** Answers to location requests per hour, from everyone together. */
-        const val LOCATION_ANSWERS_PER_HOUR = 20
 
         /**
          * Envelopes are padded to 1400 bytes, which NIP-44 pads to 1536, which base64-encodes to 2140
@@ -2244,6 +2245,12 @@ class Engine(
         /** ...and this many in all per hour. */
         const val MAX_REFUSALS_PER_HOUR = 20
 
+        /** A member who asks for the roster is sent it at most this often (#204). */
+        const val ROSTER_RESEND_SECONDS = 10 * 60L
+
+        /** Received locations are written to storage at most this often (#211). */
+        const val LOCATION_SAVE_MILLIS = 5_000L
+
         /** How often to remind someone that they're sharing, and with whom. */
         const val CONSENT_EVERY_SECONDS = 30 * 24 * 3600L
 
@@ -2258,6 +2265,13 @@ class Engine(
         private const val SUB_CONTROL = "qm-ctl"
         private const val SUB_INVITES = "qm-inv"
         private const val LOOKUP_STEP_MILLIS = 200L
+
+        /**
+         * Build flag (attack surface reduction): an invite's own inbox is read for join requests
+         * only, since nothing else is sent to the inviter there. false reads every message type
+         * from it again, as before.
+         */
+        internal const val INVITE_INBOX_JOIN_REQUESTS_ONLY = true
     }
 }
 
@@ -2312,6 +2326,82 @@ data class Notice(val title: String, val text: String, val kind: String = CIRCLE
         const val CIRCLE = "circle"
         /** Someone arrived at or left an alert area (#151). */
         const val PLACE = "place"
+    }
+}
+
+/**
+ * A name as people will see it (#208): no control characters (line breaks, tabs) and no invisible
+ * formatting characters (text-direction overrides, zero-width spaces), which could make one name
+ * pass for another. The zero-width joiner stays inside emoji such as 👩‍👩‍👧 and ❤️‍🔥. Trimmed,
+ * then cut to [max] characters.
+ */
+internal fun cleanName(name: String, max: Int = 40): String {
+    val out = StringBuilder()
+    for (c in name) {
+        val keep = when {
+            c.isISOControl() -> false
+            c.category != CharCategory.FORMAT -> true
+            c == '‍' -> out.isNotEmpty() && (out.last().isLowSurrogate() || out.last() == '️')
+            else -> false
+        }
+        if (keep) out.append(c)
+    }
+    return out.toString().trim().take(max)
+}
+
+/** A phone sends at most this many path points with an update ([MotionPolicy]). */
+private const val MAX_PATH_POINTS = 6
+
+/** Coarser than any fix a phone shares; approximate sharing reports up to about 16 km. */
+private const val MAX_ACCURACY_METERS = 50_000f
+
+/** Faster than any car or train, and than an airliner. */
+private const val MAX_SPEED_MPS = 340f
+
+/**
+ * A received update as far as it holds what a phone sends (#209, #210), or null to drop it.
+ * Coordinates off the Earth, an impossible accuracy or more path points than a phone sends mean
+ * the update is dropped. An impossible speed, heading or battery level is left out, as is a status
+ * the app never sends (it would be shown as "Offline (…)").
+ */
+internal fun plausibleLocation(loc: MemberLocation): MemberLocation? {
+    fun onEarth(lat: Double, lon: Double) = lat in -90.0..90.0 && lon in -180.0..180.0
+    if (!onEarth(loc.lat, loc.lon) || loc.points.size > MAX_PATH_POINTS || loc.points.any { !onEarth(it.lat, it.lon) }) return null
+    if (loc.accuracy !in 0f..MAX_ACCURACY_METERS) return null
+    return loc.copy(
+        speed = loc.speed?.takeIf { it in 0f..MAX_SPEED_MPS },
+        heading = loc.heading?.takeIf { it in 0f..360f },
+        battery = loc.battery?.takeIf { it in 0..100 },
+        status = loc.status?.takeIf { it == MemberLocation.PAUSED || it == MemberLocation.LOW_BATTERY },
+    )
+}
+
+/** Whether a base64 profile photo is a JPEG, the only format either app sends (#212). */
+internal fun isJpeg(base64: String): Boolean {
+    val bytes = try {
+        base64.fromBase64()
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+}
+
+/**
+ * At most one reply to each key every [everySeconds], and [perHour] replies in all (memory only), so
+ * repeated requests, under one key or many, can't make this phone publish a stream of messages.
+ */
+private class ReplyLimit(private val everySeconds: Long, private val perHour: Int) {
+    private val lastTo = HashMap<String, Long>()
+    private val sent = ArrayDeque<Long>()
+    private val mutex = Mutex()
+
+    suspend fun allow(key: String, t: Long): Boolean = mutex.withLock {
+        lastTo.entries.removeAll { t - it.value >= everySeconds }
+        while (sent.isNotEmpty() && t - sent.first() >= 3600) sent.removeFirst()
+        if (key in lastTo || sent.size >= perHour) return@withLock false
+        lastTo[key] = t
+        sent.addLast(t)
+        true
     }
 }
 
