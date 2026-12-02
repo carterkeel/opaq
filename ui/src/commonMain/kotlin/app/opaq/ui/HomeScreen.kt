@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -202,6 +203,8 @@ fun HomeScreen(
         // People in one spot, tapped on the map (#146), and where their faces are on the map.
         var together by remember { mutableStateOf<Pair<List<String>, DpRect>?>(null) }
         val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
+        // Each circle's list starts at its top, rather than being lined up with the last one's rows.
+        val peopleListState = remember(circle.id) { LazyListState() }
         // In Everyone, a profile opens in the circle where the person was seen most recently.
         val openProfile: (String) -> Unit = { pubkey -> onOpenProfile(profileCircleFor(state, circle.id, pubkey), pubkey) }
         // A long press on someone in a list: quick actions in the circle their profile would open in.
@@ -302,17 +305,29 @@ fun HomeScreen(
             }
 
             // The list scrolls only once the sheet is fully open; before that, swipes move the sheet.
-            val nested = remember(anchors) {
+            // Pulling down on a list that's at its top moves the sheet too. That's taken before the
+            // list sees it: left for afterwards, it went into the list's overscroll, which on some
+            // phones slid every row off the screen and back while the sheet stayed put. The
+            // connection reads the sheet through the latest functions, never a stale copy.
+            val sheetDrag by rememberUpdatedState<(Float) -> Float> { dy -> dragBy(dy) }
+            val sheetSettle by rememberUpdatedState<(Float) -> Unit> { v -> settle(v) }
+            val sheetAtAnchor by rememberUpdatedState<() -> Boolean> { anchors.any { abs(it - sheetY) < 1f } }
+            val sheetOpen by rememberUpdatedState<() -> Boolean> { sheetY <= topGap + 0.5f }
+            val nested = remember(peopleListState) {
                 object : NestedScrollConnection {
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                        if (available.y < 0 && sheetY > topGap) Offset(0f, dragBy(available.y)) else Offset.Zero
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset = when {
+                        available.y < 0 && !sheetOpen() -> Offset(0f, sheetDrag(available.y))
+                        available.y > 0 && source == NestedScrollSource.UserInput && !peopleListState.canScrollBackward ->
+                            Offset(0f, sheetDrag(available.y))
+                        else -> Offset.Zero
+                    }
 
                     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-                        if (available.y > 0 && source == NestedScrollSource.UserInput) Offset(0f, dragBy(available.y)) else Offset.Zero
+                        if (available.y > 0 && source == NestedScrollSource.UserInput) Offset(0f, sheetDrag(available.y)) else Offset.Zero
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        if (anchors.none { abs(it - sheetY) < 1f }) {
-                            settle(available.y)
+                        if (!sheetAtAnchor()) {
+                            sheetSettle(available.y)
                             return available
                         }
                         return Velocity.Zero
@@ -421,6 +436,7 @@ fun HomeScreen(
 
             val people: @Composable (onPerson: (String) -> Unit) -> Unit = { onPerson ->
                 PeopleList(
+                    listState = peopleListState,
                     state = state,
                     me = me,
                     circle = circle,
@@ -775,6 +791,7 @@ private fun MapButton(icon: ImageVector, description: String, onClick: () -> Uni
 
 @Composable
 private fun PeopleList(
+    listState: LazyListState,
     state: AppState,
     me: String,
     circle: Circle,
@@ -794,9 +811,11 @@ private fun PeopleList(
 ) {
     val requests = state.joinRequests.filter { it.circleId == circle.id }
     val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
-    LazyColumn(Modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
-            Column {
+            // Never quite empty: a list whose first item has no height counts as scrolled down by
+            // one item, so it would never seem to be at its top.
+            Column(Modifier.heightIn(min = 1.dp)) {
                 Banner(visible = state.sharing && !hasLocationPermission, text = "Allow location access so your circle can see you.", action = "Allow", onAction = onRequestLocation)
                 Banner(visible = state.sharing && sharingBlocked != null, text = sharingBlocked ?: "", action = "Turn on", onAction = onFixSharing)
                 val others = circle.members.filter { it.pubkey != me }.joinToString(", ") { avatarFor(state, it.pubkey, me, it.name).name }
