@@ -1,14 +1,19 @@
 package app.opaq.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,12 +36,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.opaq.core.PlaceAlerts
 import app.opaq.core.model.AppState
+import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.Place
+import app.opaq.core.model.Precision
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -90,6 +103,7 @@ private fun radiusOf(slider: Float): Double {
 @Composable
 fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions, onBack: () -> Unit) {
     val existing = state.places.firstOrNull { it.id == placeId }
+    val starts = placeStarts(state, me)
     // A new place starts where you are, or where anyone in your circles is.
     val start = remember {
         existing?.let { it.lat to it.lon }
@@ -98,6 +112,11 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ?: (0.0 to 0.0)
     }
     var at by remember { mutableStateOf(start) }
+    // The person the place was last put on, and the name that filled in for them (replaced if you
+    // pick someone else, kept once you've typed your own).
+    var picked by remember { mutableStateOf<String?>(null) }
+    var autoName by remember { mutableStateOf<String?>(null) }
+    var jump by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var radius by remember { mutableDoubleStateOf(existing?.radius ?: PlaceAlerts.DEFAULT_RADIUS) }
     var circleId by remember { mutableStateOf(existing?.circleId) }
@@ -115,12 +134,46 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(260.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp))) {
-            PlacePickerMap(at.first, at.second, radius, state.darkMap, onPick = { lat, lon -> at = lat to lon }, modifier = Modifier.fillMaxSize())
+        val canStart = starts.any { !it.approximate }
+        // A little shorter with the row of people under it, to leave room for the settings.
+        Box(Modifier.fillMaxWidth().height(if (canStart) 230.dp else 260.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp))) {
+            PlacePickerMap(
+                at.first, at.second, radius, state.darkMap,
+                onPick = { lat, lon -> at = lat to lon; picked = null },
+                modifier = Modifier.fillMaxSize(),
+                jump = jump,
+            )
         }
-        // The hint stays put under the map. What scrolls up behind it fades into the background
-        // just below it, rather than running into the text.
-        Caption("Move the map and tap where the place should be.", Gutter.padding(top = 8.dp, bottom = 4.dp))
+        // The hint and the people stay put under the map. What scrolls up behind them fades into
+        // the background just below, rather than running into the text.
+        val now = rememberNow()
+        val on = starts.firstOrNull { it.info.pubkey == picked }?.loc
+        val hint = when {
+            on != null && picked == me -> if (now - on.time < 60) "Where you are now. Tap the map to move it." else "Where you were ${Format.ago(now - on.time)}. Tap the map to move it."
+            on != null -> starts.first { it.info.pubkey == picked }.info.name.let { n ->
+                if (now - on.time < 60) "Where $n is now. Tap the map to move it." else "Where $n was ${Format.ago(now - on.time)}. Tap the map to move it."
+            }
+            canStart -> "Tap someone to go to them, or tap a spot on the map."
+            else -> "Move the map and tap where the place should be."
+        }
+        Caption(hint, Gutter.padding(top = 8.dp, bottom = 4.dp))
+        val platform = LocalPlatform.current
+        if (canStart) PlaceStartRow(starts, me, picked) { s ->
+            val loc = s.loc
+            if (loc == null) {
+                platform.showMessage("${s.info.name} shares only an approximate location. Move the map and tap the spot instead.")
+                return@PlaceStartRow
+            }
+            at = loc.lat to loc.lon
+            picked = s.info.pubkey
+            jump++
+            // Name it after them, unless you've typed a name of your own.
+            if (name.isBlank() || name == autoName) {
+                val auto = placeName(s, me)
+                name = auto.orEmpty()
+                autoName = auto
+            }
+        }
         val scroll = rememberScrollState()
         val ground = MaterialTheme.colorScheme.background
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
@@ -194,5 +247,69 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             onConfirm = { confirmDelete = false; actions.deletePlace(existing.id, done = onBack) },
             onDismiss = { confirmDelete = false },
         )
+    }
+}
+
+/** Someone a place can be put on: [loc] is their newest exact location, null if they share only roughly. */
+private class PlaceStart(val info: AvatarInfo, val loc: MemberLocation?) {
+    val approximate get() = loc == null
+}
+
+/**
+ * The people a place can be put on: you first, then everyone in your circles who has shared a
+ * location, each at their newest exact one from any circle. Someone who shares only roughly (#157)
+ * comes last and can't be picked: their dot can be a mile off. Only locations this phone already
+ * has are used; nothing is asked for or sent.
+ */
+private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
+    val names = state.circles.flatMap { it.members }.associate { it.pubkey to it.name }
+    val people = (listOf(me) + state.circles.flatMap { c -> c.members.map { it.pubkey } }).distinct()
+    return people.mapNotNull { pubkey ->
+        val shared = state.circles.mapNotNull { state.locations[it.id]?.get(pubkey) }
+        if (shared.isEmpty()) return@mapNotNull null
+        val exact = shared.filter { it.precision == null || it.precision == Precision.EXACT }.maxByOrNull { it.time }
+        PlaceStart(avatarFor(state, pubkey, me, names[pubkey].orEmpty()), exact)
+    }.sortedBy { it.approximate }
+}
+
+/** The name a place gets when it's put on someone: "Sam's". None for your own spot. */
+private fun placeName(s: PlaceStart, me: String): String? =
+    if (s.info.pubkey == me) null else "${s.info.name}'s".take(40)
+
+/** A row of faces under the place map: tapping one moves the place to where they are. */
+@Composable
+private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        starts.forEach { s ->
+            val selected = s.info.pubkey == picked
+            val label = if (s.info.pubkey == me) "You" else s.info.name
+            val tint by animateColorAsState(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                label = "place start",
+            )
+            Column(
+                Modifier.width(72.dp).clip(RoundedCornerShape(16.dp)).background(tint)
+                    .selectable(selected = selected, role = Role.Button, onClick = { onPick(s) })
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = if (s.approximate) "$label, approximate location only" else "Put the place where $label is"
+                    }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Avatar(s.info, size = 44.dp, dimmed = s.approximate, showVerified = false)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (s.approximate) Text("Approximate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
     }
 }

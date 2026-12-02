@@ -389,10 +389,12 @@ fun MapPane(
 
 /**
  * The map on the place alert screen (#151). Move and zoom it freely; a tap puts the place there
- * ([onPick]). The area is drawn true to scale round [lat], [lon].
+ * ([onPick]). The area is drawn true to scale round [lat], [lon]. Changing [jump] means [lat], [lon]
+ * may be off screen (someone was picked from the row under the map): the map moves there and the
+ * area goes straight to it, rather than gliding across.
  */
 @Composable
-fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier) {
+fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0) {
     val pick by rememberUpdatedState(onPick)
     val interactions = remember {
         MapInteractions(MapInteractions.Standard) {
@@ -421,13 +423,15 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
     val ripple = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val picked = remember { doubleArrayOf(lat, lon) }
+    val jumped = remember { intArrayOf(jump) }
     SideEffect {
         if (picked[0] != lat || picked[1] != lon) {
             picked[0] = lat; picked[1] = lon
             val to = micro(lat, lon)
             // Launched (not a LaunchedEffect restart, which would stop the glide first) so the new
-            // glide starts at the current speed.
-            scope.launch { shown.animateTo(to, glideSpring) }
+            // glide starts at the current speed. A jump goes straight there: the map is moving too.
+            if (jump != jumped[0]) scope.launch { shown.snapTo(to) }
+            else scope.launch { shown.animateTo(to, glideSpring) }
             scope.launch { ripple.snapTo(0f); ripple.animateTo(1f, tween(700, easing = LinearOutSlowInEasing)) }
         }
     }
@@ -468,11 +472,19 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
     }
     BoxWithConstraints(modifier) {
         val widthDp = maxWidth.value.toDouble()
-        LaunchedEffect(mapState) {
-            // Open on the place, with the area about a third of the map's width across.
+        // The area about a third of the map's width across.
+        fun framingZoom(): Double {
             val metersPerDp = radius * 2 / (widthDp / 3)
-            val zoom = kotlin.math.log2(40_075_016.686 * cos(lat * PI / 180) / (512.0 * metersPerDp)).coerceIn(2.0, 18.0)
-            mapState.setCameraPosition(CameraPosition(center = Position(lon, lat), zoom = zoom))
+            return kotlin.math.log2(40_075_016.686 * cos(lat * PI / 180) / (512.0 * metersPerDp)).coerceIn(2.0, 18.0)
+        }
+        LaunchedEffect(mapState) {
+            // Open on the place.
+            mapState.setCameraPosition(CameraPosition(center = Position(lon, lat), zoom = framingZoom()))
+        }
+        LaunchedEffect(jump) {
+            if (jump == jumped[0]) return@LaunchedEffect
+            jumped[0] = jump
+            mapState.animateCamera(CameraUpdate(center = Position(lon, lat), zoom = framingZoom()))
         }
         MaplibreMap(
             modifier = Modifier.fillMaxSize(),
