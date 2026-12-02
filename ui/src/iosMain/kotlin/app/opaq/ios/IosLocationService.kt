@@ -44,6 +44,7 @@ import platform.CoreLocation.kCLAuthorizationStatusAuthorizedWhenInUse
 import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import platform.CoreLocation.kCLDistanceFilterNone
 import platform.CoreLocation.kCLLocationAccuracyBest
+import platform.CoreLocation.kCLLocationAccuracyHundredMeters
 import platform.CoreLocation.kCLLocationAccuracyThreeKilometers
 import platform.CoreMotion.CMMotionActivity
 import platform.CoreMotion.CMMotionActivityConfidenceLow
@@ -158,6 +159,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (publishJob?.isActive == true && canRunInBackground) {
             manager.showsBackgroundLocationIndicator = show
             if (wantsSession) startBackgroundSession() else stopBackgroundSession()
+            if (highAccuracy == false) applyStillAccuracy()
         }
     }
 
@@ -428,19 +430,35 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /**
      * GPS while moving; the coarsest location iOS has (about 3 km, mostly from cell towers) while
-     * still, which keeps the app running for the still updates at far less battery than GPS (#165).
+     * still with the pill showing, at far less battery than GPS (#165); 100 m while still without
+     * it ([applyStillAccuracy]).
      * Leaving the geofence, Core Motion, a significant location change or a coarse fix clearly
      * away from [stillSpot] switches back to GPS.
      */
     private fun setAccuracy(high: Boolean) {
         if (high == highAccuracy) return
         highAccuracy = high
-        engine.diagnostic(if (high) "Location: GPS (moving)" else "Location: coarse (still)")
-        manager.desiredAccuracy = if (high) kCLLocationAccuracyBest else kCLLocationAccuracyThreeKilometers
+        if (high) {
+            engine.diagnostic("Location: GPS (moving)")
+            manager.desiredAccuracy = kCLLocationAccuracyBest
+        } else {
+            applyStillAccuracy()
+        }
         manager.distanceFilter = kCLDistanceFilterNone // see stillSpot
         stillSpot = if (high) null else policy.latest?.let { CLLocation(latitude = it.lat, longitude = it.lon) }
         stillSpotAccuracy = policy.latest?.accuracy?.toDouble() ?: 0.0
         if (high) monitor?.removeConditionFromMonitoringWithIdentifier(STILL_REGION) else placeStillRegion()
+    }
+
+    /**
+     * Still: 3 km while the background session (and its pill) holds Opaq awake. Without the pill
+     * nothing else does, so ask for 100 m instead: iOS counts that as using location and keeps
+     * Opaq running, at more battery, with only the small arrow by the clock showing.
+     */
+    private fun applyStillAccuracy() {
+        val coarse = wantsSession
+        engine.diagnostic(if (coarse) "Location: coarse (still)" else "Location: 100 m (still, no pill)")
+        manager.desiredAccuracy = if (coarse) kCLLocationAccuracyThreeKilometers else kCLLocationAccuracyHundredMeters
     }
 
     private fun batteryPercent(): Int? =
