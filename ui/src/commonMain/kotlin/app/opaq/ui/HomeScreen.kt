@@ -613,8 +613,9 @@ fun HomeScreen(
                 state = state,
                 name = circle.name,
                 selected = circle.id,
-                // Down to the people sheet (or the bottom, sideways), less the button's place.
-                maxHeight = with(density) { ((if (landscape) fullH - bars.getBottom(density) else sheetY) - insetTop).toDp() } - 22.dp,
+                // Down to the people sheet (or the bottom, sideways), less the button's place. With the
+                // sheet pulled up it goes over it, as far as the sheet's usual place, so it's never squeezed.
+                maxHeight = with(density) { ((if (landscape) fullH - bars.getBottom(density) else maxOf(sheetY, defaultY)) - insetTop).toDp() } - 22.dp,
                 onSelect = { showCircles = false; onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
