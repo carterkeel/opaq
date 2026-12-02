@@ -91,9 +91,10 @@ site/        Static GitHub Pages site (pages.yml), no build step:
                           opaq.me/join (the Pages custom domain). Older links use
                           carterkeel.github.io/opaq/join, which Pages redirects there, keeping the # part.
              og/          link-preview images: card.jpg (1200 × 630, from docs/readme/hero.png) for the website's
-                          pages, icon.png (512 px, the Two-tone app icon from tools/generate-app-icons.py's
-                          geometry) for invite links. Each page's Open Graph tags point at them; join.html
-                          has no og:url, since some apps open og:url instead of the link sent, dropping the invite.
+                          pages, invite.jpg (600 px: a person's indigo pin with a soft halo on sf-map.json's
+                          San Francisco, credited to OpenStreetMap in join.html's footer) for invite links. Each
+                          page's Open Graph tags point at them; join.html has no og:url, since some apps open
+                          og:url instead of the link sent, dropping the invite.
 docs/readme/ README images: brand wordmarks, the banner and framed screenshots from the iOS simulator
              (test people and locations only).
 tools/       generate-app-icons.py: Android icon resources and AppIconArt.kt from the brand SVG geometry.
