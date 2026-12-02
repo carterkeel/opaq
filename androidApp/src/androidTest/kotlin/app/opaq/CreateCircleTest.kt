@@ -122,7 +122,12 @@ class CreateCircleTest {
     private fun tapDescUntil(label: String, expected: String) {
         repeat(3) {
             dismissSystemDialogs()
-            device.wait(Until.findObject(By.desc(label)), 10_000)?.click()
+            // The button can be redrawn between finding and tapping it (the sharing pill widens and
+            // narrows); then the next round finds it again.
+            try {
+                device.wait(Until.findObject(By.desc(label)), 10_000)?.click()
+            } catch (_: androidx.test.uiautomator.StaleObjectException) {
+            }
             val until = System.currentTimeMillis() + 10_000
             while (System.currentTimeMillis() < until) {
                 if (shows(expected)) return
