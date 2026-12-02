@@ -246,7 +246,8 @@ class StoreScreenshots {
             device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
             Thread.sleep(2_500) // the map moves, the list pops in
             shot("group")
-            device.click(device.displayWidth / 2, device.displayHeight / 6) // tap elsewhere: closes
+            // Tap the map well below the stack (the list sits above it): closes the list.
+            device.click(device.displayWidth / 2, box.bottom + (48 * context.resources.displayMetrics.density).toInt())
             Thread.sleep(1_000)
         }
 
