@@ -1,5 +1,8 @@
 package app.opaq.ui
 
+import androidx.compose.material3.CircularProgressIndicator
+import app.opaq.core.protocol.ShortInvite
+import app.opaq.core.InviteLookup
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -531,6 +534,10 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                     } else {
                         val secret = remember(current) { InviteLinks.decode(current)?.s }
                         val invite = state.invites.firstOrNull { it.secret == secret }
+                        // The short link (#195) when there is one; the long one when not (own relays only).
+                        val short = invite?.let { actions.shortLink(it) }
+                        val shared = short ?: current
+                        var showLongerLink by remember { mutableStateOf(false) }
                         val uses = invite?.usedBy?.size ?: 0
                         val max = invite?.maxUses ?: 1
                         Text("Have them scan this with Opaq", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -539,7 +546,7 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             Image(
                                 // The web form, so a phone's own camera app opens the join page (which hands the
                                 // invite to Opaq) instead of finding a link no app handles. Opaq's scanner reads both.
-                                painter = rememberQrCodePainter(remember(current) { InviteLinks.webLink(current) }),
+                                painter = rememberQrCodePainter(remember(shared) { InviteLinks.webLink(shared) }),
                                 contentDescription = "Invite QR code",
                                 modifier = Modifier.padding(20.dp).size(232.dp),
                             )
@@ -559,8 +566,30 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             Caption("If you send the link instead, read this out to them on a call. Opaq shows them the code from the link, so they can check it's the same.")
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TonalButton("Share link", { platform.shareText(InviteLinks.shareText(circle.name, current), "Share invite link") }, Modifier.weight(1f), icon = AppIcons.Share)
-                            TonalButton("Copy", { platform.copyToClipboard("Opaq invite", InviteLinks.webLink(current)) }, Modifier.weight(1f))
+                            TonalButton("Share link", { platform.shareText(InviteLinks.shareText(circle.name, shared), "Share invite link") }, Modifier.weight(1f), icon = AppIcons.Share)
+                            TonalButton("Copy", { platform.copyToClipboard("Opaq invite", InviteLinks.webLink(shared)) }, Modifier.weight(1f))
+                        }
+                        if (invite?.details != null && !invite.detailsOnRelay) {
+                            Caption("Waiting for a connection. The link works once your phone has been online.", textAlign = TextAlign.Center)
+                        }
+                        if (short != null) {
+                            // Older versions of Opaq can't open short links; the long one still works everywhere.
+                            TextButton(onClick = { showLongerLink = true }) {
+                                Text("Compatibility issues?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (showLongerLink) {
+                            ConfirmSheet(
+                                title = "Try a longer link",
+                                text = "People on older versions of Opaq can't open short links. This longer link works on every version.",
+                                confirm = "Copy longer link",
+                                onConfirm = {
+                                    platform.copyToClipboard("Opaq invite", InviteLinks.webLink(current))
+                                    platform.showMessage("Longer link copied")
+                                    showLongerLink = false
+                                },
+                                onDismiss = { showLongerLink = false },
+                            )
                         }
                         Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.")
                         if (secret != null) {
@@ -617,7 +646,25 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
 }
 
 @Composable
-fun JoinScreen(state: AppState, invite: InviteData?, scanned: Boolean, actions: Actions, onDone: () -> Unit, problem: InviteProblem? = null) {
+fun JoinScreen(
+    state: AppState,
+    given: InviteData?,
+    scanned: Boolean,
+    actions: Actions,
+    onDone: () -> Unit,
+    problem: InviteProblem? = null,
+    short: ShortInvite? = null,
+) {
+    // A short link (#195) names no invite yet: find it on the relays first.
+    var attempt by remember { mutableStateOf(0) }
+    var lookup by remember(short) { mutableStateOf<InviteLookup?>(null) }
+    if (short != null && given == null) {
+        LaunchedEffect(short, attempt) {
+            lookup = null
+            lookup = actions.findInvite(short)
+        }
+    }
+    val invite = given ?: (lookup as? InviteLookup.Found)?.invite
     var name by remember(state.myName) { mutableStateOf(state.myName) }
     var keepRelays by remember { mutableStateOf(false) }
     val gate = LocalPinGate.current
@@ -625,6 +672,7 @@ fun JoinScreen(state: AppState, invite: InviteData?, scanned: Boolean, actions: 
     ScreenScaffold("Join a circle", onDone) {
         val now = epochSeconds()
         when {
+            short != null && invite == null -> ShortLinkStatus(lookup, onRetry = { attempt++ })
             invite == null -> Text(
                 when (problem) {
                     InviteProblem.MISSING -> "This invite link is incomplete. The invite is the long part after the #, and it's missing here: some apps cut links off there. Ask for the link again and paste their whole message here, or scan their QR code."
@@ -687,6 +735,33 @@ fun JoinScreen(state: AppState, invite: InviteData?, scanned: Boolean, actions: 
                     TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
                 }
             }
+        }
+    }
+}
+
+/** Where looking up a short invite link (#195) has got to, while it isn't a usable invite. */
+@Composable
+private fun ShortLinkStatus(lookup: InviteLookup?, onRetry: () -> Unit) {
+    Column(Gutter, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Spacer(Modifier.height(16.dp))
+        when (lookup) {
+            null -> {
+                CircularProgressIndicator()
+                Text("Finding the invite…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            is InviteLookup.Cancelled -> Text("This invite was cancelled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
+            InviteLookup.Offline, InviteLookup.NotFound -> {
+                Text(
+                    if (lookup == InviteLookup.Offline) {
+                        "Couldn't find this invite. Check your connection and try again."
+                    } else {
+                        "Couldn't find this invite. It may have expired, or the person who sent it hasn't been online since making it. Ask them to open Opaq, or to send a longer link."
+                    },
+                    Modifier.fillMaxWidth(),
+                )
+                TonalButton("Try again", onRetry, Modifier.fillMaxWidth())
+            }
+            is InviteLookup.Found -> Unit
         }
     }
 }

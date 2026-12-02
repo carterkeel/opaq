@@ -96,39 +96,46 @@ footer a { color: inherit; }
   try { raw = decodeURIComponent(raw); } catch (e) {}
   var match = raw.replace(/[\s\u200B-\u200D\u2060\uFEFF\u00AD]/g, "").match(/^[A-Za-z0-9_-]+/);
   var payload = match ? match[0] : "";
-  var invite = null;
+  // A short link (#195, opaq.me/j, which forwards here) is 36 characters: a version byte, the
+  // invite's secret and the inviter's fingerprint. The app finds the rest on the relays, so there
+  // are no names to show here. A long link holds the whole invite.
+  var invite = null, isShort = false;
   try {
     var b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
     while (b64.length % 4) b64 += "=";
     var bytes = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
-    invite = JSON.parse(new TextDecoder().decode(bytes));
+    if (payload.length === 36 && bytes.length === 27 && bytes[0] === 1) isShort = true;
+    else invite = JSON.parse(new TextDecoder().decode(bytes));
   } catch (e) { invite = null; }
 
-  if (!invite || typeof invite.k !== "string" || typeof invite.s !== "string") {
+  if (!isShort && (!invite || typeof invite.k !== "string" || typeof invite.s !== "string")) {
     document.getElementById("none").hidden = false;
     return;
   }
   document.getElementById("invite").hidden = false;
 
   // Shown as plain text only. The app checks the invite's signature; this page can't vouch for it.
-  var name = typeof invite.n === "string" ? invite.n.slice(0, 40) : "";
-  var circle = typeof invite.cn === "string" ? invite.cn.slice(0, 40) : "";
-  if (name && circle) document.getElementById("title").textContent = name + " invited you to “" + circle + "”";
-  if (typeof invite.e === "number" && invite.e * 1000 < Date.now()) {
-    document.getElementById("detail").textContent = "This invite has expired. Ask for a new one.";
+  if (!isShort) {
+    var name = typeof invite.n === "string" ? invite.n.slice(0, 40) : "";
+    var circle = typeof invite.cn === "string" ? invite.cn.slice(0, 40) : "";
+    if (name && circle) document.getElementById("title").textContent = name + " invited you to “" + circle + "”";
+    if (typeof invite.e === "number" && invite.e * 1000 < Date.now()) {
+      document.getElementById("detail").textContent = "This invite has expired. Ask for a new one.";
+    }
   }
 
   // Android browsers may drop or misread the part after # when handing an opaq:// link to an
   // app, so on Android the invite goes in the path of an intent: link instead. Either way it
   // stays on this phone: neither form is ever loaded from a server.
   var android = /Android/i.test(navigator.userAgent);
+  var path = isShort ? "j" : "join";
   var appLink = android
-    ? "intent://join/" + payload + "#Intent;scheme=opaq;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
-    : "opaq://join#" + payload;
+    ? "intent://" + path + "/" + payload + "#Intent;scheme=opaq;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+    : "opaq://" + path + "#" + payload;
   document.getElementById("open").href = appLink;
 
   // Copy the whole web link (it pastes into Opaq or a chat), cleaned of anything extra.
-  var webLink = location.origin + location.pathname + "#" + payload;
+  var webLink = (isShort ? location.origin + "/j" : location.origin + location.pathname) + "#" + payload;
   var copy = document.getElementById("copy");
   var done = function () { copy.textContent = "Copied"; setTimeout(function () { copy.textContent = "Copy invite"; }, 2000); };
   var manual = function () {

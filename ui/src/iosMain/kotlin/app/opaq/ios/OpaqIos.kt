@@ -241,7 +241,7 @@ object OpaqIos {
         .flatMap { scene -> scene.windows.filterIsInstance<UIWindow>() }
         .firstOrNull { it.isKeyWindow() }
 
-    /** Handles an `opaq://join…` or shared web invite link. Returns false for links that aren't Opaq's. */
+    /** Handles an `opaq://join…` or `opaq://j…` (short, #195) or shared web invite link. Returns false for links that aren't Opaq's. */
     fun handleUrl(url: String): Boolean {
         val ours = InviteLinks.SCHEMES.any { url.startsWith("$it://") } ||
             InviteLinks.WEB_PREFIXES.any { url.startsWith(it) }

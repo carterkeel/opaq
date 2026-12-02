@@ -2,11 +2,15 @@ package app.opaq.ui
 
 import app.opaq.core.Engine
 import app.opaq.core.HistoryPoint
+import app.opaq.core.InviteLookup
 import app.opaq.core.PinResult
 import app.opaq.core.ShareStatus
 import app.opaq.core.model.Circle
 import app.opaq.core.model.Precision
+import app.opaq.core.model.Invite
 import app.opaq.core.protocol.InviteData
+import app.opaq.core.protocol.ShortInvite
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,6 +108,18 @@ class Actions(
     }
 
     fun cancelInvite(secret: String, onDone: () -> Unit = {}) = launchAction(after = onDone) { engine.cancelInvite(secret) }
+
+    /** The short link for one of our invites (#195), or null if it only has the long one. */
+    fun shortLink(invite: Invite): String? = engine.shortLink(invite)
+
+    /** Finds the invite behind a short link (#195) on the relays. Never throws: a failure is "not found". */
+    suspend fun findInvite(short: ShortInvite): InviteLookup = try {
+        engine.findInvite(short)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        InviteLookup.NotFound
+    }
 
     /** [codesMatch]: the user saw that the inviter's device code matches; false joins unverified. */
     fun acceptInvite(invite: InviteData, scannedInPerson: Boolean, codesMatch: Boolean, keepRelays: Boolean, onDone: () -> Unit) = launchAction(after = onDone) {
