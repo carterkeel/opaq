@@ -1,0 +1,81 @@
+Run 46804364518 on invite-calmer (2f71b83eb52e158acaf3c9e4a7722d7ca10fa035)
+4746:12-02 03:42:21.472 W/SystemConfig(  519): java.io.FileNotFoundException: /vendor/etc/public.libraries.txt: open failed: ENOENT (No such file or directory)
+4763:12-02 03:42:21.472 W/SystemConfig(  519): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+4895:12-02 03:42:21.610 W/FileUtils(  519): Failed to chmod(/data/system/packages.list): android.system.ErrnoException: chmod failed: ENOENT (No such file or directory)
+5648:12-02 03:42:26.812 E/ArtService(  519): java.io.FileNotFoundException: /data/system/package-dex-usage.pb: open failed: ENOENT (No such file or directory)
+5662:12-02 03:42:26.812 E/ArtService(  519): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+7102:12-02 03:42:33.625 E/DevicePolicyManager(  519): java.nio.file.NoSuchFileException: /data/system/device_policies_version
+7370:12-02 03:42:33.854 E/SoundTriggerMiddlewareImpl(  519): java.util.NoSuchElementException
+7422:12-02 03:42:33.879 E/UsbDeviceManager(  519): java.util.NoSuchElementException
+8013:12-02 03:42:34.010 E/DisplayPowerController2[0](  519): failed to set up display white-balance: java.lang.IllegalStateException: cannot find sensor com.google.sensor.color
+8082:12-02 03:42:34.030 E/AppWidgetManager(  519): java.lang.IllegalStateException: User 0 must be unlocked for widgets to be available
+8097:12-02 03:42:34.031 E/AppIdleHistory(  519): java.io.FileNotFoundException: /data/system/users/0/app_idle_stats.xml: open failed: ENOENT (No such file or directory)
+8114:12-02 03:42:34.031 E/AppIdleHistory(  519): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+8285:12-02 03:42:34.065 W/FileUtils(  519): android.system.ErrnoException: chmod failed: ENOENT (No such file or directory)
+8343:12-02 03:42:34.071 E/WifiChipAidlImpl(  519): getMode failed with service-specific exception: android.os.ServiceSpecificException:  (code 5)
+8348:12-02 03:42:34.078 E/WifiChipAidlImpl(  519): getMode failed with service-specific exception: android.os.ServiceSpecificException:  (code 5)
+8372:12-02 03:42:34.085 E/WifiChipAidlImpl(  519): getWifiChipCapabilities failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8481:12-02 03:42:34.102 E/WifiChipAidlImpl(  519): getSupportedRadioCombinations failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8483:12-02 03:42:34.103 E/WifiChipAidlImpl(  519): getUsableChannels failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8486:12-02 03:42:34.105 E/WifiChipAidlImpl(  519): enableStaChannelForPeerNetwork failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8660:12-02 03:42:34.199 E/WifiChipAidlImpl(  519): getUsableChannels failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8695:12-02 03:42:34.215 E/WifiStaIfaceAidlImpl(  519): getBackgroundScanCapabilities failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8701:12-02 03:42:34.222 E/WifiChipAidlImpl(  519): setMultiStaUseCase failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8703:12-02 03:42:34.223 E/WifiChipAidlImpl(  519): setMultiStaPrimaryConnection failed with service-specific exception: android.os.ServiceSpecificException:  (code 4)
+8742:12-02 03:42:34.261 W/FileUtils(  519): Failed to chmod(/data/system/game_mode_intervention.list): android.system.ErrnoException: chmod failed: ENOENT (No such file or directory)
+9076:12-02 03:42:34.291 E/HealthConnectResContext(  519): java.lang.IllegalStateException
+10210:12-02 03:42:34.344 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+10880:12-02 03:42:34.665 W/BatteryControllerGoogle(  832): java.lang.SecurityException: Failed to find provider com.google.android.flipendo.api for user 0; expected to find a valid ContentProvider for this authority
+10881:12-02 03:42:34.665 W/BatteryControllerGoogle(  832): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3057)
+10882:12-02 03:42:34.665 W/BatteryControllerGoogle(  832): 	at android.os.Parcel.createException(Parcel.java:3041)
+10883:12-02 03:42:34.665 W/BatteryControllerGoogle(  832): 	at android.os.Parcel.readException(Parcel.java:3024)
+10884:12-02 03:42:34.665 W/BatteryControllerGoogle(  832): 	at android.os.Parcel.readException(Parcel.java:2966)
+10930:12-02 03:42:34.686 W/BatteryControllerGoogle(  832): Caused by: android.os.RemoteException: Remote stack trace:
+11180:12-02 03:42:34.903 E/AppWidgetManager(  832): java.lang.IllegalStateException: User 0 must be unlocked for widgets to be available
+11181:12-02 03:42:34.903 E/AppWidgetManager(  832): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3065)
+11182:12-02 03:42:34.903 E/AppWidgetManager(  832): 	at android.os.Parcel.createException(Parcel.java:3041)
+11183:12-02 03:42:34.903 E/AppWidgetManager(  832): 	at android.os.Parcel.readException(Parcel.java:3024)
+11184:12-02 03:42:34.903 E/AppWidgetManager(  832): 	at android.os.Parcel.readException(Parcel.java:2966)
+11294:12-02 03:42:34.989 E/AppOps  (  519): java.lang.SecurityException: Specified package "android" under uid 1037 but it is not
+11345:12-02 03:42:34.995 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11351:12-02 03:42:35.000 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11495:12-02 03:42:35.018 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11520:12-02 03:42:35.019 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11559:12-02 03:42:35.034 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11599:12-02 03:42:35.086 I/AndroidRuntime(  957): VM exiting with result code 0, cleanup skipped.
+11808:12-02 03:42:35.117 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11890:12-02 03:42:35.124 E/StatsCompanionService(  519): android.content.pm.PackageManager$NameNotFoundException: com.google.android.trichromelibrary
+11917:12-02 03:42:35.134 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11918:12-02 03:42:35.136 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11925:12-02 03:42:35.146 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11926:12-02 03:42:35.146 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11942:12-02 03:42:35.162 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+11943:12-02 03:42:35.163 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+12019:12-02 03:42:35.186 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+12020:12-02 03:42:35.189 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+12079:12-02 03:42:35.207 E/SystemServiceRegistry(  999): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+12106:12-02 03:42:35.210 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+12122:12-02 03:42:35.229 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+12131:12-02 03:42:35.250 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+13042:12-02 03:42:35.740 E/CarrierIdProvider( 1045): read carrier list from ota pb failure: java.io.FileNotFoundException: /data/misc/carrierid/carrier_list.pb: open failed: ENOENT (No such file or directory)
+13653:12-02 03:42:36.005 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+13735:12-02 03:42:36.024 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15227:12-02 03:42:36.562 E/SystemServiceRegistry(  999): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+15327:12-02 03:42:36.660 E/SystemServiceRegistry(  999): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+15492:12-02 03:42:36.806 E/SystemServiceRegistry(  999): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+15523:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): java.lang.SecurityException: Failed to find provider com.google.android.apps.turbo.estimated_time_remaining for user 0; expected to find a valid ContentProvider for this authority
+15524:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3057)
+15525:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): 	at android.os.Parcel.createException(Parcel.java:3041)
+15526:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): 	at android.os.Parcel.readException(Parcel.java:3024)
+15527:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): 	at android.os.Parcel.readException(Parcel.java:2966)
+15540:12-02 03:42:36.864 E/BatteryInfoBroadcast(  832): Caused by: android.os.RemoteException: Remote stack trace:
+15696:12-02 03:42:37.024 E/SafebootUtils( 1419): java.io.IOException: Failed to create directory
+15722:12-02 03:42:37.048 W/ChimeraCfgMgr( 1419): Failed to read module config: java.io.FileNotFoundException: /data/user_de/0/com.google.android.gms/app_chimera/current_config.fb: open failed: ENOENT (No such file or directory)
+15782:12-02 03:42:37.190 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15786:12-02 03:42:37.191 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15787:12-02 03:42:37.192 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15788:12-02 03:42:37.192 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15800:12-02 03:42:37.199 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15805:12-02 03:42:37.199 W/BestClock(  519): java.time.DateTimeException: Missing network time fix
+15820:12-02 03:42:37.209 W/ChimeraCfgMgr( 1419): Failed to read module config: java.io.FileNotFoundException: /data/user_de/0/com.google.android.gms/app_chimera/current_config.fb: open failed: ENOENT (No such file or directory)
+15822:12-02 03:42:37.211 W/ChimeraCfgMgr( 1419): Failed to read module config: java.io.FileNotFoundException: /data/user_de/0/com.google.android.gms/app_chimera/current_config.fb: open failed: ENOENT (No such file or directory)
