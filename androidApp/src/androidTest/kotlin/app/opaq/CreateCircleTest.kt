@@ -282,7 +282,9 @@ class CreateCircleTest {
         scrollTo("Compatibility issues?").click()
         waitFor("Try a longer link")
         shot("invite-longer-link")
-        waitFor("Copy longer link").click()
+        waitFor("Copy longer link")
+        // Closed with Cancel: copying would put Android's clipboard bubble over the buttons below.
+        waitFor("Cancel").click()
         device.wait(Until.gone(By.text("Try a longer link")), 10_000)
         scrollTo("Cancel this invite").click()
         waitFor("Create invite")
