@@ -82,7 +82,7 @@ for config in "${configs[@]}"; do
 
   # Setup only shows on a fresh install, so its check isn't seeded.
   if [ "$shots" = "circles,group" ]; then run seed -e manyCircles 1 -e bigStack 1 || { status=1; continue; }
-  elif [ "$shots" = switchcheck ]; then run seed -e twoCircles 1 || { status=1; continue; }
+  elif [ "$shots" = switchcheck ]; then run seed -e twoCircles 1 -e manyPeople 1 || { status=1; continue; }
   elif [ "$shots" != setup ]; then run seed || { status=1; continue; }; fi
   adb shell am force-stop "$pkg"
 

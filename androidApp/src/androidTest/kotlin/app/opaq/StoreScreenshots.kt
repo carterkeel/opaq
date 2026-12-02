@@ -126,9 +126,14 @@ class StoreScreenshots {
             ).copy(precision = Precision.NEIGHBORHOOD),
         )
         // Three more people with Maya and Leo, to check a long stack list (-e bigStack 1).
-        val extra = if (args.getString("bigStack") == "1") listOf("Ava", "Ben", "Zoe").map { KeyPair.generate().publicHex to it } else emptyList()
+        val extra = when {
+            args.getString("bigStack") == "1" -> listOf("Ava", "Ben", "Zoe")
+            // Enough people that the list runs past the bottom of the screen (-e manyPeople 1).
+            args.getString("manyPeople") == "1" -> listOf("Ava", "Ben", "Zoe", "Ivy", "Max", "Ruth", "Omar", "Lena", "Theo")
+            else -> emptyList()
+        }.map { KeyPair.generate().publicHex to it }
         val extraLocations = extra.mapIndexed { i, (pk, _) ->
-            pk to MemberLocation(37.75220 + i * 0.00008, -122.41840 - i * 0.00006, 9f, activity = Activity.STILL, battery = 50 + i * 15, time = now - 120)
+            pk to MemberLocation(37.75220 + i * 0.00008, -122.41840 - i * 0.00006, 9f, activity = Activity.STILL, battery = 30 + (i * 15) % 70, time = now - 120)
         }.toMap()
         val people = listOf(sam to "Sam", maya to "Maya", leo to "Leo", nora to "Nora") + extra
         val colours = mapOf(sam to 3, maya to 6, leo to 1, nora to 8) + extra.mapIndexed { i, (pk, _) -> pk to (2 + i * 2) }
