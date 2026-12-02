@@ -93,6 +93,8 @@ class StoreScreenshots {
             listOf("Work", "Soccer team", "Book club", "Neighbours", "Cousins", "Roommates", "College friends", "Climbing")
                 .forEach { engine.createCircle(it) }
         }
+        // A second circle with some of the same people, so the circle menu offers Everyone (-e twoCircles 1).
+        val friends = if (args.getString("twoCircles") == "1") engine.createCircle("Friends") else null
         Thread.sleep(2_000)
 
         val now = System.currentTimeMillis() / 1000
@@ -141,12 +143,17 @@ class StoreScreenshots {
             profileChangedAt = now,
             historyKeyHex = historyKey,
             circles = s.circles.map { c ->
-                if (c.id != circle.id) c else c.copy(members = listOf(Member(me, "Alex")) + people.map { (pk, name) -> Member(pk, name) })
+                when (c.id) {
+                    circle.id -> c.copy(members = listOf(Member(me, "Alex")) + people.map { (pk, name) -> Member(pk, name) })
+                    friends?.id -> c.copy(members = listOf(Member(me, "Alex"), Member(sam, "Sam"), Member(maya, "Maya")))
+                    else -> c
+                }
             },
             profiles = s.profiles + people.associate { (pk, name) -> pk to MemberProfile(name, colours[pk], updated = now - 3_600) },
             contacts = s.contacts + mapOf(sam to Contact(verified = true), maya to Contact(verified = true), nora to Contact(verified = true)),
-            locations = s.locations + (circle.id to locations + extraLocations),
-            lastCircleId = circle.id,
+            locations = s.locations + (circle.id to locations + extraLocations) +
+                listOfNotNull(friends?.let { f -> f.id to locations.filterKeys { it == me || it == sam || it == maya } }),
+            lastCircleId = friends?.id ?: circle.id,
             places = listOf(
                 Place("home", "Home", DRIVE.first().first, DRIVE.first().second, radius = 120.0, circleId = circle.id, onArrive = true, onLeave = true),
                 Place("school", "School", 37.76170, -122.42830, radius = 200.0, circleId = circle.id),
@@ -417,6 +424,73 @@ class StoreScreenshots {
      * and closed: frame times while dragging the map before and after (from `dumpsys gfxinfo`), the
      * app's windows left over, and whether Settings still opens. Written to check-group.txt.
      */
+    /**
+     * Switching circles with the people sheet pulled up, then dragging the list (the rows slid off
+     * and back). Logs where the "You" row is, every ~100 ms, after each step (check-switch.txt).
+     */
+    @Test
+    fun switchCheck() {
+        assumeTrue(enabled)
+        val context = instrumentation.targetContext
+        val report = StringBuilder()
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        waitFor("Sam", 40_000)
+        Thread.sleep(6_000)
+        fun track(label: String, ms: Long = 2_500) {
+            val start = System.currentTimeMillis()
+            val ys = mutableListOf<String>()
+            while (System.currentTimeMillis() - start < ms) {
+                val y = device.findObject(By.text("You"))?.visibleBounds?.top
+                ys += "${System.currentTimeMillis() - start}:${y ?: "-"}"
+                Thread.sleep(60)
+            }
+            report.append("$label: ${ys.joinToString(" ")}\n")
+        }
+        fun pickCircle(name: String) {
+            waitForHome().click()
+            device.wait(Until.hasObject(By.desc("Close")), 5_000)
+            Thread.sleep(500)
+            val row = device.findObjects(By.text(name)).maxByOrNull { it.visibleBounds.top } ?: error("no $name in the circle menu")
+            row.click()
+        }
+        fun dragList(label: String) {
+            val sam = waitFor("Sam").visibleBounds
+            mark(label)
+            device.swipe(sam.centerX(), sam.centerY(), sam.centerX(), sam.centerY() + 120, 60)
+            track(label)
+        }
+        // The sheet pulled all the way up by its count line.
+        val count = device.findObjects(By.textEndsWith("people")).minByOrNull { it.visibleBounds.top }!!.visibleBounds
+        device.swipe(count.centerX(), count.centerY(), count.centerX(), device.displayHeight / 8, 40)
+        Thread.sleep(1_500)
+        track("pulled up", 800)
+        dragList("drag in Friends")
+        Thread.sleep(1_000)
+        mark("to Everyone")
+        pickCircle("Everyone")
+        track("switched to Everyone", 3_000)
+        dragList("drag in Everyone")
+        Thread.sleep(1_000)
+        pickCircle("Friends")
+        track("back to Friends", 2_000)
+        pickCircle("Everyone")
+        Thread.sleep(400)
+        dragList("drag just after switching")
+        Thread.sleep(1_000)
+        waitForHome().click()
+        device.wait(Until.hasObject(By.desc("Close")), 5_000)
+        Thread.sleep(800)
+        mark("menu with the sheet up")
+        shot("switch-menu")
+        device.pressBack()
+        Log.i(TAG, report.toString())
+        device.executeShellCommand("mkdir -p $DIR")
+        java.io.File(context.getExternalFilesDir(null), "check-switch.txt").writeText(report.toString())
+        device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-switch.txt $DIR/check-switch.txt")
+    }
+
     @Test
     fun groupCheck() {
         assumeTrue(enabled)

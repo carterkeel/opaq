@@ -28,6 +28,8 @@ case "${SCREENSHOT_SET:-phone}" in
   popups) configs=("1080x2400:420:popups:circles,group") ;;
   # The map's smoothness and buttons after a stack's list opens and closes (check-group.txt).
   groupcheck) configs=("1080x2400:420:groupcheck:groupcheck") ;;
+  # Switching circles with the people sheet pulled up, then dragging the list, recorded (check-switch.txt).
+  switchcheck) configs=("1080x2400:420:switchcheck:switchcheck") ;;
   # A tapped stack's list popping up over the map.
   group) configs=("1080x2400:420:group:map,group") ;;
   # The profile and history screens: the profile's map opening history, the stretches scrolling
@@ -80,6 +82,7 @@ for config in "${configs[@]}"; do
 
   # Setup only shows on a fresh install, so its check isn't seeded.
   if [ "$shots" = "circles,group" ]; then run seed -e manyCircles 1 -e bigStack 1 || { status=1; continue; }
+  elif [ "$shots" = switchcheck ]; then run seed -e twoCircles 1 || { status=1; continue; }
   elif [ "$shots" != setup ]; then run seed || { status=1; continue; }; fi
   adb shell am force-stop "$pkg"
 
@@ -92,6 +95,24 @@ for config in "${configs[@]}"; do
   for _ in 1 2 3; do adb emu geo fix -122.42690 37.75960 >/dev/null; sleep 1; done
   if [ "$shots" = groupcheck ]; then
     run groupCheck || status=1
+  elif [ "$shots" = switchcheck ]; then
+    # Animations on (the emulator starts with them off), and the whole check recorded.
+    for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 1; done
+    demo notifications -e visible false
+    adb shell rm -f /sdcard/Download/opaq-switch.mp4
+    adb logcat -c || true
+    adb shell date +%s.%N > video-start.txt
+    adb shell screenrecord --bit-rate 8000000 --time-limit 170 /sdcard/Download/opaq-switch.mp4 &
+    rec=$!
+    run switchCheck -e prefix "$prefix" || status=1
+    sleep 1
+    adb shell pkill -INT screenrecord || true
+    wait "$rec" || true
+    sleep 2
+    mkdir -p store-screens
+    adb exec-out cat /sdcard/Download/opaq-switch.mp4 > store-screens/opaq-switch.mp4
+    start=$(tr -d '\r' < video-start.txt)
+    adb logcat -d -v epoch -s OpaqStore:I | awk -v s="$start" '/mark / { printf "%.1f %s\n", $1 - s, $0 }' > store-screens/video-marks.txt
   elif [ "$shots" = setup ]; then
     demo notifications -e visible false
     run setup -e prefix "$prefix" || status=1
