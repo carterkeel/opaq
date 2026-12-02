@@ -135,6 +135,7 @@ class CreateCircleTest {
             }
         }
         logScreen()
+        shot("failed-${label.lowercase().replace(' ', '-')}")
         error("\"$expected\" didn't appear")
     }
 
