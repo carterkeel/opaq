@@ -512,7 +512,7 @@ fun HomeScreen(
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(4.dp).height(36.dp)) {}
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                            SheetHeader(circle, me, actions, onInvite = { onAdd(circle.id) }, combined = isEveryone)
+                            SheetHeader(circle, combined = isEveryone)
                             people { pubkey -> if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
@@ -579,7 +579,7 @@ fun HomeScreen(
                         Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(36.dp).height(4.dp)) {}
                         }
-                        SheetHeader(circle, me, actions, onInvite = { onAdd(circle.id) }, combined = isEveryone)
+                        SheetHeader(circle, combined = isEveryone)
                     }
                     people { pubkey ->
                         if (flyTo(pubkey)) {
@@ -618,6 +618,12 @@ fun HomeScreen(
                 onSelect = { showCircles = false; onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
+                // The admin and managers invite from here; Everyone (#147) has no invite of its own.
+                onInvite = if (!isEveryone && (circle.adminPubkey == me || me in circle.managers)) {
+                    { showCircles = false; onAdd(circle.id) }
+                } else {
+                    null
+                },
                 onDismiss = { showCircles = false },
             )
         }
@@ -669,16 +675,16 @@ fun HomeScreen(
     }
 }
 
+/**
+ * How many people the list shows. The circle's name is on the circle button above the map, and
+ * inviting is in the circle menu, so neither is repeated here.
+ */
 @Composable
-private fun SheetHeader(circle: Circle, me: String, actions: Actions, onInvite: () -> Unit, combined: Boolean = false) {
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(circle.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Caption("${circle.members.size} ${if (circle.members.size == 1) "person" else "people"}" + if (combined) " from all your circles" else "")
-        }
-        // Everyone (#147) has no invite of its own; what it shows is explained in the circle picker.
-        if (!combined && (circle.adminPubkey == me || me in circle.managers)) TonalButton("Invite", onInvite, icon = AppIcons.Add)
-    }
+private fun SheetHeader(circle: Circle, combined: Boolean = false) {
+    Caption(
+        "${circle.members.size} ${if (circle.members.size == 1) "person" else "people"}" + if (combined) " from all your circles" else "",
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
+    )
 }
 
 private const val EVERYONE_INFO = "Shows the people from all your circles on one map. Someone in more than one circle appears once, at their newest location."
@@ -926,6 +932,7 @@ private fun CircleMenu(
     onSelect: (String) -> Unit,
     onNew: () -> Unit,
     onJoin: () -> Unit,
+    onInvite: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     // Read as one yes or no, so the menu isn't recomposed on every frame of the animation.
@@ -1012,6 +1019,9 @@ private fun CircleMenu(
                             }
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        if (onInvite != null) {
+                            SettingsRow(title = "Invite to $name", subtitle = "Share a QR code or link", icon = AppIcons.PersonAdd, titleColor = MaterialTheme.colorScheme.primary, onClick = onInvite)
+                        }
                         SettingsRow(title = "Join a circle", subtitle = "Scan a QR code or open an invite link", icon = AppIcons.ScanQr, titleColor = MaterialTheme.colorScheme.primary, onClick = onJoin)
                         SettingsRow(title = "New circle", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = onNew)
                     }

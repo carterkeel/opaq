@@ -44,6 +44,19 @@ class CreateCircleTest {
 
     private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
+    /** Waits for the home map, known by its circle button. */
+    private fun waitForHome(timeoutMs: Long = 20_000): UiObject2 =
+        device.wait(Until.findObject(By.desc("Switch circle")), timeoutMs) ?: run {
+            logScreen()
+            error("The home screen didn't appear within ${timeoutMs / 1000} s")
+        }
+
+    /** Opens the invite screen from the circle menu. */
+    private fun openInvite() {
+        tapDescUntil("Switch circle", expected = "New circle")
+        (device.wait(Until.findObject(By.textStartsWith("Invite to")), 10_000) ?: error("no Invite row in the circle menu")).click()
+    }
+
     private fun waitFor(text: String, timeoutMs: Long = 20_000): UiObject2 =
         device.wait(Until.findObject(By.text(text)), timeoutMs) ?: run {
             logScreen()
@@ -246,9 +259,9 @@ class CreateCircleTest {
         waitFor("Open the map").click()
 
         // The home screen with the map and people sheet appears and keeps running.
-        waitFor("Invite", 30_000)
+        waitForHome(30_000)
         Thread.sleep(25_000)
-        assertNotNull("Home screen is gone after 25 s (did the app crash?)", device.findObject(By.text("Invite")))
+        assertNotNull("Home screen is gone after 25 s (did the app crash?)", device.findObject(By.desc("Switch circle")))
         shot("home")
 
         // Sharing toggle on the map.
@@ -259,7 +272,7 @@ class CreateCircleTest {
 
         // Invite screen with a QR code, as a link several people can use (#53). Creating an invite
         // asks for the PIN once the last entry is old.
-        device.findObject(By.text("Invite")).click()
+        openInvite()
         waitFor("Let more than one person use this link").click()
         waitFor("Create invite").click()
         if (device.wait(Until.hasObject(By.text("Enter your PIN")), 5_000)) {
@@ -277,7 +290,7 @@ class CreateCircleTest {
         device.pressBack()
 
         // An invite link cut off at the # (#96): the join screen says it's incomplete.
-        waitFor("Invite")
+        waitForHome()
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/join"), context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -291,13 +304,13 @@ class CreateCircleTest {
 
         // A second circle, then Everyone and back while zoomed far out: switching like this once
         // crashed the map (a face's glide was worked out at the wrong zoom, far off screen).
-        waitFor("Invite")
+        waitForHome()
         tapDescUntil("Switch circle", expected = "New circle")
         waitFor("New circle").click()
         val circleName = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: error("no circle name field")
         circleName.text = "Friends"
         waitFor("Create").click()
-        waitFor("Invite")
+        waitForHome()
         zoomMapOut()
         tapDescUntil("Switch circle", expected = "Everyone")
         waitFor("Everyone").click()
@@ -311,12 +324,12 @@ class CreateCircleTest {
         zoomMapOut()
         tapDescUntil("Switch circle", expected = "Family")
         waitFor("Family").click()
-        waitFor("Invite")
+        waitForHome()
         Thread.sleep(3_000)
-        assertNotNull("The map crashed switching circles while zoomed out", device.findObject(By.text("Invite")))
+        assertNotNull("The map crashed switching circles while zoomed out", device.findObject(By.desc("Switch circle")))
 
         // Settings, then back to the map.
-        waitFor("Invite")
+        waitForHome()
         (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance")
         shot("settings")
@@ -368,7 +381,7 @@ class CreateCircleTest {
         device.pressBack()
         waitFor("Diagnostic logs")
         device.pressBack()
-        waitFor("Invite")
+        waitForHome()
         (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance")
 
@@ -393,7 +406,7 @@ class CreateCircleTest {
         device.pressBack()
         waitFor("Appearance")
         device.pressBack()
-        waitFor("Invite")
+        waitForHome()
 
         // Your profile, then your location history (#58).
         (device.wait(Until.findObject(By.desc("Profile")), 10_000) ?: error("no Profile button")).click()
@@ -407,12 +420,12 @@ class CreateCircleTest {
         device.pressBack()
         waitFor("Location history")
         device.pressBack()
-        waitFor("Invite")
+        waitForHome()
 
         // The same screens in dark mode.
         darkMode(true)
         try {
-            waitFor("Invite")
+            waitForHome()
             shot("dark-home")
             (device.wait(Until.findObject(By.desc("Profile")), 10_000) ?: error("no Profile button")).click()
             waitFor("Location history")
@@ -427,7 +440,7 @@ class CreateCircleTest {
             waitFor("Appearance")
             shot("dark-settings")
             device.pressBack()
-            waitFor("Invite")
+            waitForHome()
         } catch (t: Throwable) {
             // Screenshots only: a missed step here shouldn't fail the run (a crash still shows in logcat).
             Log.e(TAG, "dark mode screenshots stopped: ${t.message}")

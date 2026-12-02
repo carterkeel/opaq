@@ -24,7 +24,7 @@ The debug build installs as **me.opaq.app.debug** and the staging build as **me.
 Location sharing needs at least two devices. Two real phones are best; one phone plus an emulator also works.
 
 1. **Phone A:** enter a name (the photo and PIN steps are optional), tap **Create a circle**, allow location (choose *While using the app*), and allow notifications. You should see a "Sharing your location" notification.
-2. **Phone A:** tap **Invite**, then **Create invite**. A QR code appears, along with **Share link**.
+2. **Phone A:** tap the circle name at the top of the map, then **Invite to …**, then **Create invite**. A QR code appears, along with **Share link**.
 3. **Phone B:** in person, tap **Join a circle → Scan QR code** and point it at phone A, enter a name and tap **Ask to join**. Remotely, tap the shared link (the page has an **Open in Opaq** button), or paste the link or the whole message into **Or paste an invite link** and tap **Open invite**. The join screen shows phone A's device code: compare it with the code phone A's owner reads out and tap **The codes match**, or tap **Join without checking** (A then has no green check until you mark them verified from their profile).
 4. **Phone A:** a banner says B wants to join. Tap **Review** and compare the device code with phone B, then **Approve**.
 5. **Phone B:** once approved, the circle shows who's in it and asks you to tap **Start sharing**. Within a minute or two, both phones should show each other on the map and in the list.

@@ -594,7 +594,7 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
             Spacer(Modifier.height(8.dp))
             BigIcon(AppIcons.ScanQr)
             Text(
-                "Ask someone in the circle to open it in Opaq and tap Invite. Then scan their QR code, or paste the link they send you.",
+                "Ask someone in the circle to open Opaq, tap the circle's name at the top of the map, and choose Invite. Then scan their QR code, or paste the link they send you.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
