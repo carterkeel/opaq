@@ -1,6 +1,8 @@
 package app.opaq.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
@@ -9,13 +11,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -25,12 +30,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -38,9 +45,14 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +63,8 @@ import app.opaq.core.model.Place
 import app.opaq.core.model.Precision
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 /** What every alert area screen says about where alerts are worked out (#151). */
 private const val PLACES_PRIVATE = "Only you can see your places. Alerts are worked out on this phone from updates it already gets, and aren't sent to anyone."
@@ -98,7 +112,8 @@ private fun radiusOf(slider: Float): Double {
 
 /**
  * Adding or changing one alert area (#151). The map stays put at the top while the settings
- * scroll under it, so moving the map never scrolls the screen.
+ * scroll under it, so moving the map never scrolls the screen. While the keyboard is open it
+ * slides away, leaving the name field and the button above the keyboard.
  */
 @Composable
 fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions, onBack: () -> Unit) {
@@ -135,6 +150,13 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             }
         }
         val canStart = starts.any { !it.approximate }
+        // While the keyboard is open (typing the name), the map, the hint and the people slide up
+        // under the top bar, so the name field and the button stay in sight above the keyboard:
+        // with them in place, the keyboard left the settings no room at all. They stay on the
+        // screen while hidden, so the map doesn't reload or lose its place.
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val shown by animateFloatAsState(if (keyboardOpen) 0f else 1f, tween(250), label = "map shown")
+        Column(Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
         // A little shorter with the row of people under it, to leave room for the settings.
         Box(Modifier.fillMaxWidth().height(if (canStart) 230.dp else 260.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp))) {
             PlacePickerMap(
@@ -174,8 +196,18 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 autoName = auto
             }
         }
+        }
         val scroll = rememberScrollState()
         val ground = MaterialTheme.colorScheme.background
+        val focus = LocalFocusManager.current
+        // Once the map has slid away, show the settings from the top, the name field's label
+        // included: keeping the field in sight while the gap was still small leaves them scrolled.
+        LaunchedEffect(keyboardOpen) {
+            if (keyboardOpen) {
+                snapshotFlow { shown }.first { it == 0f }
+                scroll.animateScrollTo(0)
+            }
+        }
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
         Column(
             // Room above the name field for its label, which sits on the field's top edge.
@@ -188,7 +220,10 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 label = { Text("Name") },
                 placeholder = { Text("Home") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                // Done closes the keyboard, bringing the map back. Clearing focus as well stops iOS
+                // offering "Select All" over the people once the keyboard has gone.
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Gutter.fillMaxWidth(),
             )
@@ -248,6 +283,16 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             onDismiss = { confirmDelete = false },
         )
     }
+}
+
+/**
+ * Shows the bottom [fraction] of what it wraps (1 all of it, 0 none), the rest slid up out of
+ * sight and clipped. What's inside keeps its size, so a map in it isn't resized at every step.
+ */
+private fun Modifier.foldUp(fraction: () -> Float): Modifier = clipToBounds().layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(minHeight = 0))
+    val height = (content.height * fraction().coerceIn(0f, 1f)).roundToInt()
+    layout(content.width, height) { content.place(0, height - content.height) }
 }
 
 /** Someone a place can be put on: [loc] is their newest exact location, null if they share only roughly. */
