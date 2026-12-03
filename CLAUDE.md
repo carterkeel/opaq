@@ -60,6 +60,7 @@ ui/          Compose Multiplatform screens shared by Android and iOS.
   Everyone.kt     The "Everyone" view: all circles combined, display only.
   Avatars.kt      Avatar colours, photo decoding cache, verified badge.
   Components.kt   Signal-style rows, buttons, top bar, custom icons (AppIcons).
+  Search.kt       SearchBar: the "Search N people" bar over the people sheet and the place screen's list of everyone.
   Theme.kt        Colours, type scale (system font), shapes.
   MapPane.kt      maplibre-compose map with OpenFreeMap tiles.
   Platform.kt     PlatformBridge (toast, clipboard, share, photo picker, QR scanner) + expects.
@@ -169,7 +170,7 @@ The iOS platform layer lives in `ui/src/iosMain/.../ios/` (Keychain state store,
 
 **Sharing button.** On the home map it's an icon: a blue location arrow tilted right while sharing, the same arrow in red with a line through it while paused (content description "Sharing" or "Paused"). After a change the pill widens to say so (a no-bounce spring) and goes back to the icon after 5 seconds.
 
-**People search.** The magnifying glass beside "N people" in the people sheet grows into a search box the way the sharing pill widens (a no-bounce spring from the glass, the text fading in just after) and shrinks back into it on close; opening it brings the sheet to the top. While it's open the banners fold away like the circle menu's rows, and people who stop or start matching fade and slide (`animateItem`). Names match when a word starts with what's typed, or anywhere from two letters on (`matchesSearch`); you also match "you".
+**People search.** The people sheet starts with a search bar, always open, saying "Search N people" (`SearchBar` in Search.kt; the place screen's list of everyone has the same one). Tapping it brings the sheet to the top; while searching the banners fold away like the circle menu's rows, a close button fades in that clears it and puts the keyboard away, and people who stop or start matching fade and slide (`animateItem`). Names match when a word starts with what's typed, or anywhere from two letters on (`matchesSearch`); you also match "you".
 
 **Pausing.** `AppState.sharing` pauses everything; `Circle.paused` pauses one circle (`ShareStatus.PAUSED`), and the circle still shows on the map. Either can be timed (`sharingResumeAt`, `Circle.pausedUntil`), and housekeeping ends it when it's over, the next time the app runs. Pausing sends each affected circle one last update with `status = MemberLocation.PAUSED` (last shared position, still, no speed or path), so they see "Sharing paused" instead of the person going offline. Resuming needs no PIN, like turning sharing back on.
 
