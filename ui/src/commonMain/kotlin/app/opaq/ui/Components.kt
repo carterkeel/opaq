@@ -708,13 +708,14 @@ object AppIcons {
         moveTo(17f, 3f); lineTo(17f, 7f); lineTo(13f, 7f)
     }
 
+    /** Three sliders: settings. */
     val Settings: ImageVector = stroke("Settings") {
-        moveTo(15f, 12f); arcTo(3f, 3f, 0f, true, true, 9f, 12f); arcTo(3f, 3f, 0f, true, true, 15f, 12f); close()
-        moveTo(12f, 2.5f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21.5f)
-        moveTo(2.5f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21.5f, 12f)
-        moveTo(5.3f, 5.3f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(18.7f, 18.7f)
-        moveTo(5.3f, 18.7f); lineTo(7f, 17f); moveTo(17f, 7f); lineTo(18.7f, 5.3f)
-        moveTo(19f, 12f); arcTo(7f, 7f, 0f, true, true, 5f, 12f); arcTo(7f, 7f, 0f, true, true, 19f, 12f); close()
+        moveTo(4f, 6f); lineTo(7f, 6f); moveTo(11f, 6f); lineTo(20f, 6f)
+        moveTo(4f, 12f); lineTo(12f, 12f); moveTo(16f, 12f); lineTo(20f, 12f)
+        moveTo(4f, 18f); lineTo(6f, 18f); moveTo(10f, 18f); lineTo(20f, 18f)
+        moveTo(11f, 6f); arcTo(2f, 2f, 0f, true, true, 7f, 6f); arcTo(2f, 2f, 0f, true, true, 11f, 6f); close()
+        moveTo(16f, 12f); arcTo(2f, 2f, 0f, true, true, 12f, 12f); arcTo(2f, 2f, 0f, true, true, 16f, 12f); close()
+        moveTo(10f, 18f); arcTo(2f, 2f, 0f, true, true, 6f, 18f); arcTo(2f, 2f, 0f, true, true, 10f, 18f); close()
     }
 
     val Share: ImageVector = stroke("Share") {
