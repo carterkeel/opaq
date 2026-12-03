@@ -131,7 +131,7 @@ class ModifiedAppTest {
 
     private fun rosterOf(c: Circle, day: Long = CircleCrypto.day(clock)) = RosterCircle(
         c.id, c.name, CircleCrypto.keyForDay(c.keyHex.hexToBytes(), c.keyDay, c.id, c.epoch, day)!!.toHex(), c.epoch,
-        c.adminPubkey, c.members, c.managers, v = 2, day = day, ctl = c.ctlKeyHex,
+        c.adminPubkey, c.members, v = 2, day = day, ctl = c.ctlKeyHex,
     )
 
     private fun fakeMembers(n: Int, tag: String) = List(n) { Member(KeyPair.generate().publicHex, "Fake $tag$it") }
@@ -166,15 +166,13 @@ class ModifiedAppTest {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // A manager
+    // A member letting people in (anyone in a circle can invite and approve)
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun aManagerCantPushTheCirclePastTheMemberLimit() = runTest {
+    fun aMemberCantPushTheCirclePastTheMemberLimit() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
         val id = circleWith(a, b, c)
-        a.engine.setManager(id, b.me, true)
-        sync(a, b, c)
         // Each roster stays within the limit on its own; together they add 300 people.
         repeat(2) { round ->
             clock += 1
@@ -184,29 +182,27 @@ class ModifiedAppTest {
             deliver(b, c, id, Roster2Body(b.me, clock, roster))
         }
         val size = a.circle(id)!!.members.size
-        assertTrue(size > 3, "check: the manager's rosters arrived")
+        assertTrue(size > 3, "check: Ben's rosters arrived")
         // The admin makes a change; everyone should follow it.
         clock += 1
-        a.engine.setManager(id, c.me, true)
+        a.engine.transferAdmin(id, c.me)
         net.flush()
-        assertTrue(
-            c.me in c.circle(id)!!.managers,
+        assertEquals(
+            c.me, c.circle(id)!!.adminPubkey,
             "the admin's member list grew to $size (limit ${Engine.MAX_MEMBERS}), and Cal's phone refused the admin's next roster",
         )
     }
 
     @Test
-    fun aManagerCantRenameTheCircle() = runTest {
+    fun aMemberCantRenameTheCircle() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
         val id = circleWith(a, b, c)
-        a.engine.setManager(id, b.me, true)
-        sync(a, b, c)
         clock += 1
         val added = fakeMembers(1, "")
         val rc = rosterOf(b.circle(id)!!)
         deliver(b, c, id, Roster2Body(b.me, clock, rc.copy(name = "Renamed by Ben", members = rc.members + added)))
-        assertTrue(c.circle(id)!!.members.any { it.pubkey == added.single().pubkey }, "check: the manager's roster arrived")
-        assertEquals("Family", c.circle(id)!!.name, "a manager's roster renamed the circle on Cal's phone")
+        assertTrue(c.circle(id)!!.members.any { it.pubkey == added.single().pubkey }, "check: Ben's roster arrived")
+        assertEquals("Family", c.circle(id)!!.name, "Ben's roster renamed the circle on Cal's phone")
     }
 
     // ---------------------------------------------------------------------------------------------

@@ -509,14 +509,14 @@ object AppIcons {
         moveTo(12f, 7f); lineTo(12f, 12f); lineTo(15.5f, 14f)
     }
 
-    /** A person with a plus: someone joined, or make them a manager. */
+    /** A person with a plus: someone joined, or invite someone. */
     val PersonAdd: ImageVector = stroke("PersonAdd") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)
         moveTo(19f, 8f); lineTo(19f, 14f); moveTo(16f, 11f); lineTo(22f, 11f)
     }
 
-    /** A person with a minus: someone left, or no longer a manager. */
+    /** A person with a minus: someone left. */
     val PersonRemove: ImageVector = stroke("PersonRemove") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)

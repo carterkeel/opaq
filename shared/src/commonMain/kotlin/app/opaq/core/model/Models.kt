@@ -145,7 +145,7 @@ data class Circle(
     val epoch: Int,
     val adminPubkey: String,
     val members: List<Member>,
-    /** Members the admin allowed to invite and approve people. Only the admin removes or rotates keys. */
+    /** No longer used: everyone in a circle can invite now. Kept so state saved by older versions loads. */
     val managers: List<String> = emptyList(),
     /** Previous key, accepted for a short overlap after a rotation. */
     val previousKeyHex: String? = null,
