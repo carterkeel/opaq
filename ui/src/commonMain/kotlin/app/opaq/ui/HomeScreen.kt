@@ -1090,7 +1090,11 @@ private fun CircleMenu(
                                 IconButton(onClick = { explain = !explain }) {
                                     Icon(AppIcons.Info, contentDescription = "About Everyone", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                if (selected == EVERYONE) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                                // The tick's place is always kept, so the text beside it wraps the same
+                                // whether or not Everyone is the one picked.
+                                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                    if (selected == EVERYONE) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                                }
                             }
                             AnimatedVisibility(explain) {
                                 Caption(EVERYONE_INFO, Modifier.padding(start = 24.dp + 40.dp, end = 24.dp, bottom = 8.dp))
@@ -1107,8 +1111,17 @@ private fun CircleMenu(
                             }
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        if (onInvite != null) {
-                            SettingsRow(title = "Invite to $name", subtitle = "Share a QR code or link", icon = AppIcons.PersonAdd, titleColor = MaterialTheme.colorScheme.primary, onClick = onInvite)
+                        // Slides open and shut as you move between circles you can invite to and Everyone, so
+                        // the rows below it glide rather than jump. Its words are kept while it closes.
+                        var inviteName by remember { mutableStateOf(name) }
+                        var inviteAction by remember { mutableStateOf(onInvite) }
+                        if (onInvite != null) { inviteName = name; inviteAction = onInvite }
+                        AnimatedVisibility(
+                            onInvite != null,
+                            enter = expandVertically(tween(260, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeOut(tween(140)),
+                        ) {
+                            SettingsRow(title = "Invite to $inviteName", subtitle = "Share a QR code or link", icon = AppIcons.PersonAdd, titleColor = MaterialTheme.colorScheme.primary, onClick = { inviteAction?.invoke() })
                         }
                         SettingsRow(title = "Join a circle", subtitle = "Scan a QR code or open an invite link", icon = AppIcons.ScanQr, titleColor = MaterialTheme.colorScheme.primary, onClick = onJoin)
                         SettingsRow(title = "New circle", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = onNew)
