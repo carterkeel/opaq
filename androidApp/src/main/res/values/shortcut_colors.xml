@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Long-press shortcut icons (QuickControls): the accent on white, like the app's buttons. -->
+    <color name="shortcut_background">#FFFFFF</color>
+    <color name="shortcut_glyph">#2C6BED</color>
+</resources>

@@ -160,6 +160,25 @@ struct ResumeCircleIntent: AppIntent {
     }
 }
 
+/** For the Action button or a Home Screen shortcut: one tap pauses this circle, the next resumes it. */
+struct ToggleCircleIntent: AppIntent {
+    static let title: LocalizedStringResource = "Turn Sharing With a Circle On or Off"
+    static let description = IntentDescription("Pauses sharing with one circle if it's on, and starts it again if it's paused. You still see everyone in it.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "Circle", requestValueDialog: "Which circle?")
+    var circle: CircleEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Turn sharing with \(\.$circle) on or off") }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let paused = OpaqShortcuts.shared.circles().first { $0.id == circle.id }?.paused ?? false
+        let message = try await OpaqShortcuts.shared.setCirclePaused(circleId: circle.id, paused: !paused, minutes: 0)
+        return .result(dialog: "\(message)")
+    }
+}
+
 // MARK: - Location
 
 struct UpdateLocationIntent: AppIntent {
@@ -206,6 +225,12 @@ struct OpaqAppShortcuts: AppShortcutsProvider {
             phrases: ["Resume a circle in \(.applicationName)", "Resume \(\.$circle) in \(.applicationName)", "Resume sharing with \(\.$circle) in \(.applicationName)"],
             shortTitle: "Resume a Circle",
             systemImageName: "person.2"
+        )
+        AppShortcut(
+            intent: ToggleCircleIntent(),
+            phrases: ["Toggle a circle in \(.applicationName)", "Toggle \(\.$circle) in \(.applicationName)", "Turn sharing with \(\.$circle) on or off in \(.applicationName)"],
+            shortTitle: "Circle On or Off",
+            systemImageName: "person.2.circle"
         )
         AppShortcut(
             intent: UpdateLocationIntent(),

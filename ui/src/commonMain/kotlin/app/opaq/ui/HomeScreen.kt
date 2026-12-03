@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -202,7 +203,6 @@ fun HomeScreen(
     // to pop each one away just before the menu's edge reaches it.
     var toggleBounds by remember { mutableStateOf(Rect.Zero) }
     var settingsBounds by remember { mutableStateOf(Rect.Zero) }
-    var locateBounds by remember { mutableStateOf(Rect.Zero) }
     var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
@@ -406,10 +406,8 @@ fun HomeScreen(
             // nearest button fades first and the farthest last, and they come back in the opposite order.
             val growToToggle = coverGrow(toggleBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
             val growToSettings = coverGrow(settingsBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
-            val growToLocate = coverGrow(locateBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = true)
             val toggleAt by rememberUpdatedState(growToToggle)
             val settingsAt by rememberUpdatedState(growToSettings)
-            val locateAt by rememberUpdatedState(growToLocate)
 
             // Floating controls over the map.
             Row(
@@ -470,9 +468,13 @@ fun HomeScreen(
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
+            val peopleSearch = remember(circle.id) { PeopleSearch() }
+            val focusManager = LocalFocusManager.current
             val people: @Composable (onPerson: (String) -> Unit) -> Unit = { onPerson ->
                 PeopleList(
                     listState = peopleListState,
+                    filter = peopleSearch.filter,
+                    searching = peopleSearch.active,
                     state = state,
                     me = me,
                     circle = circle,
@@ -486,13 +488,14 @@ fun HomeScreen(
                     onRequestLocation = onRequestLocation,
                     onReview = { reviewing = it },
                     onDismissRefusal = { actions.dismissJoinRefusal(it) },
-                    onPerson = onPerson,
+                    // Picking someone found by searching puts the keyboard away so the map shows.
+                    onPerson = { focusManager.clearFocus(); onPerson(it) },
                     onProfile = openProfile,
                     personMenu = personMenu,
                 )
             }
-            // The locate button also checks where you are (#115): the phone takes a fresh GPS fix and
-            // sends it if the shared one was off, and the map follows you there when it arrives.
+            // Tapping yourself in the people list also checks where you are (#115): the phone takes a fresh
+            // GPS fix and sends it if the shared one was off, and the map follows you there when it arrives.
             var followMeUntil by remember { mutableLongStateOf(0L) }
             val myLoc = locs[me]
             LaunchedEffect(myLoc?.lat, myLoc?.lon) {
@@ -506,7 +509,7 @@ fun HomeScreen(
 
             if (landscape) {
                 val gap = with(density) { 16.dp.toPx() }
-                // Recenter, and a button that brings the panel back, in the map's bottom corner.
+                // A button that brings the panel back, in the map's bottom corner.
                 val hiddenFraction = (panelOffset / panelW).coerceIn(0f, 1f)
                 Row(
                     Modifier
@@ -528,9 +531,7 @@ fun HomeScreen(
                                 Text("${circle.members.size}", style = MaterialTheme.typography.titleSmall)
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
-                    MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
                 }
                 Text(
                     MAP_ATTRIBUTION,
@@ -564,8 +565,8 @@ fun HomeScreen(
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(4.dp).height(36.dp)) {}
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                            SheetHeader(circle, combined = isEveryone)
-                            people { pubkey -> if (!flyTo(pubkey)) openProfile(pubkey) }
+                            SearchBar(circle.members.size, peopleSearch, Modifier.padding(top = 4.dp, bottom = 8.dp))
+                            people { pubkey -> if (pubkey == me) centerOnMe() else if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
                 }
@@ -580,22 +581,9 @@ fun HomeScreen(
                     )
                 }
             } else {
-            // Recenter button and map credits ride just above the sheet, and fade out as it nears the top.
-            val buttonSize = with(density) { 44.dp.toPx() }
+            // The map credits ride just above the sheet, and fade out as it nears the top.
             val gap = with(density) { 16.dp.toPx() }
-            val minY = insetTop + with(density) { 72.dp.toPx() }
-            val floatY = (sheetY - buttonSize - gap).coerceAtLeast(minY)
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(-(gap + insetRight).roundToInt(), floatY.roundToInt()) }
-                    .alpha(floatAlpha)
-                    .onGloballyPositioned { locateBounds = it.boundsInRoot() }
-                    .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), locateAt) },
-            ) {
-                MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
-            }
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
@@ -633,10 +621,14 @@ fun HomeScreen(
                         Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(36.dp).height(4.dp)) {}
                         }
-                        SheetHeader(circle, combined = isEveryone)
+                        // Searching opens the sheet all the way, so the results sit above the keyboard.
+                        SearchBar(circle.members.size, peopleSearch, Modifier.padding(bottom = 8.dp), onFocus = { settle(0f, topGap) })
                     }
                     people { pubkey ->
-                        if (flyTo(pubkey)) {
+                        if (pubkey == me) {
+                            centerOnMe()
+                            if (sheetY < defaultY - 2f) settle(0f, defaultY)
+                        } else if (flyTo(pubkey)) {
                             if (sheetY < defaultY - 2f) settle(0f, defaultY)
                         } else {
                             openProfile(pubkey)
@@ -733,18 +725,6 @@ fun HomeScreen(
     }
 }
 
-/**
- * How many people the list shows. The circle's name is on the circle button above the map, and
- * inviting is in the circle menu, so neither is repeated here.
- */
-@Composable
-private fun SheetHeader(circle: Circle, combined: Boolean = false) {
-    Caption(
-        "${circle.members.size} ${if (circle.members.size == 1) "person" else "people"}" + if (combined) " from all your circles" else "",
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
-    )
-}
-
 private const val EVERYONE_INFO = "Shows the people from all your circles on one map. Someone in more than one circle appears once, at their newest location."
 
 /**
@@ -833,6 +813,10 @@ private fun MapButton(icon: ImageVector, description: String, onClick: () -> Uni
 @Composable
 private fun PeopleList(
     listState: LazyListState,
+    /** Only people whose name matches this are listed (see [matchesSearch]); null lists everyone. */
+    filter: String?,
+    /** The search box is open: the banners fold away, so the people found aren't pushed under the keyboard. */
+    searching: Boolean = filter != null,
     state: AppState,
     me: String,
     circle: Circle,
@@ -859,11 +843,22 @@ private fun PeopleList(
     // that scroll into view later, or join a circle already showing, just appear.
     var intro by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { delay(1200); intro = false }
+    val shown = circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }.let { all ->
+        if (filter == null) all else all.filter { matchesSearch(avatarFor(state, it.pubkey, me, it.name).name, it.pubkey == me, filter) }
+    }
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
             // one item, so it would never seem to be at its top.
             Column(Modifier.heightIn(min = 1.dp)) {
+            // While searching, only the people found: banners would push them down under the keyboard.
+            // They fold away and come back like the circle menu's invite row.
+            AnimatedVisibility(
+                !searching,
+                enter = expandVertically(tween(260, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeOut(tween(140)),
+            ) {
+            Column {
                 Banner(visible = state.sharing && !hasLocationPermission, text = "Allow location access so your circle can see you.", action = "Allow", onAction = onRequestLocation)
                 Banner(visible = state.sharing && sharingBlocked != null, text = sharingBlocked ?: "", action = "Turn on", onAction = onFixSharing)
                 val others = circle.members.filter { it.pubkey != me }.joinToString(", ") { avatarFor(state, it.pubkey, me, it.name).name }
@@ -910,8 +905,13 @@ private fun PeopleList(
                     Banner(visible = true, text = "Couldn't join ${r.circleName}. ${r.message}", action = "OK") { onDismissRefusal(r.circleId) }
                 }
             }
+            }
+            }
         }
-        itemsIndexed(circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }, key = { _, m -> m.pubkey }) { index, m ->
+        if (filter != null && shown.isEmpty()) item(key = "no matches") {
+            Caption("No one here is called \"$filter\".", Modifier.animateItem().fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp))
+        }
+        itemsIndexed(shown, key = { _, m -> m.pubkey }) { index, m ->
             val pop = remember { Animatable(if (intro) 0f else 1f) }
             LaunchedEffect(Unit) {
                 if (pop.value < 1f) {
@@ -935,7 +935,8 @@ private fun PeopleList(
                     }
                     .fillMaxWidth()
                     .personPress(enabled = m.pubkey != me, onClick = { onPerson(m.pubkey) }, onLongPress = { menuAt = it })
-                    .padding(start = 24.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    // The info button's circle ends 24 dp from the edge, like the face starts.
+                    .padding(start = 24.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (m.pubkey != me) personMenu(m.pubkey, menuAt) { menuAt = null }
