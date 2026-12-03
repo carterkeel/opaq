@@ -1154,7 +1154,7 @@ private fun coverGrow(target: Rect, from: Rect, menuWidth: Float, menuHeight: Fl
 /** How much of a button shows while the menu is [grow] open and its edge reaches the button at [reachedAt]: it fades over the last [FADE_SPAN] of growth before that. */
 private fun fadeBeforeMenu(grow: Float, reachedAt: Float): Float = (1f - (grow - (reachedAt - FADE_SPAN)) / FADE_SPAN).coerceIn(0f, 1f)
 
-private const val FADE_SPAN = 0.2f
+private const val FADE_SPAN = 0.35f
 
 /**
  * The circle button's height, and the menu's top that replaces it. Fixed, because a tappable
