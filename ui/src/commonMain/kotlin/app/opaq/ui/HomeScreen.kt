@@ -935,7 +935,8 @@ private fun PeopleList(
                     }
                     .fillMaxWidth()
                     .personPress(enabled = m.pubkey != me, onClick = { onPerson(m.pubkey) }, onLongPress = { menuAt = it })
-                    .padding(start = 24.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    // The info button's circle ends 24 dp from the edge, like the face starts.
+                    .padding(start = 24.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (m.pubkey != me) personMenu(m.pubkey, menuAt) { menuAt = null }

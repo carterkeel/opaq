@@ -82,9 +82,8 @@ fun SearchBar(
     Row(
         modifier
             .fillMaxWidth()
-            // Its right end lines up with the info buttons' circles in the rows below (the icon's
-            // drawing stops 22 dp from the edge); its left with the faces, 24 dp in.
-            .padding(start = 24.dp, end = 22.dp)
+            // 24 dp in on both sides, lined up with the faces and the info buttons' circles below.
+            .padding(horizontal = 24.dp)
             .height(44.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surfaceVariant),
