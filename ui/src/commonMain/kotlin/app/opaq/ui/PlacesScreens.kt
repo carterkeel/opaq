@@ -4,31 +4,41 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +150,26 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
+    val platform = LocalPlatform.current
+
+    /** Puts the place where [s] is (or says why not) and names it after them. */
+    fun pick(s: PlaceStart) {
+        val loc = s.loc
+        if (loc == null) {
+            platform.showMessage("${s.info.name} shares only an approximate location. Move the map and tap the spot instead.")
+            return
+        }
+        at = loc.lat to loc.lon
+        picked = s.info.pubkey
+        jump++
+        // Name it after them, unless you've typed a name of your own.
+        if (name.isBlank() || name == autoName) {
+            val auto = placeName(s, me)
+            name = auto.orEmpty()
+            autoName = auto
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(if (existing == null) "New place" else "Edit place", onBack) {
@@ -179,23 +209,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             else -> "Move the map and tap where the place should be."
         }
         Caption(hint, Gutter.padding(top = 8.dp, bottom = 4.dp))
-        val platform = LocalPlatform.current
-        if (canStart) PlaceStartRow(starts, me, picked) { s ->
-            val loc = s.loc
-            if (loc == null) {
-                platform.showMessage("${s.info.name} shares only an approximate location. Move the map and tap the spot instead.")
-                return@PlaceStartRow
-            }
-            at = loc.lat to loc.lon
-            picked = s.info.pubkey
-            jump++
-            // Name it after them, unless you've typed a name of your own.
-            if (name.isBlank() || name == autoName) {
-                val auto = placeName(s, me)
-                name = auto.orEmpty()
-                autoName = auto
-            }
-        }
+        if (canStart) PlaceStartRow(starts, me, picked, onPick = { pick(it) }, onAll = { showAll = true })
         }
         val scroll = rememberScrollState()
         val ground = MaterialTheme.colorScheme.background
@@ -273,6 +287,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         )
     }
 
+    if (showAll) PlacePeopleSheet(starts, me, picked, onPick = { showAll = false; pick(it) }, onDismiss = { showAll = false })
+
     if (confirmDelete && existing != null) {
         ConfirmSheet(
             title = "Delete ${existing.name}?",
@@ -295,16 +311,33 @@ private fun Modifier.foldUp(fraction: () -> Float): Modifier = clipToBounds().la
     layout(content.width, height) { content.place(0, height - content.height) }
 }
 
-/** Someone a place can be put on: [loc] is their newest exact location, null if they share only roughly. */
-private class PlaceStart(val info: AvatarInfo, val loc: MemberLocation?) {
+/**
+ * Someone a place can be put on: [loc] is their newest exact location, null if they share only
+ * roughly, and [latest] the newest update this phone has from them, exactly or not.
+ */
+private class PlaceStart(val info: AvatarInfo, val loc: MemberLocation?, val latest: MemberLocation) {
     val approximate get() = loc == null
+    val time get() = latest.time
+
+    /** Whether they've paused or not been heard from for a while, as the map shows it. */
+    fun offline(now: Long) = latest.status == MemberLocation.PAUSED || Format.isOffline(latest, now)
+
+    /**
+     * The same ring as on the map: grey for someone paused or offline, otherwise blue where this
+     * phone knows exactly where they are and green where it knows only roughly.
+     */
+    fun ring(now: Long) = when {
+        offline(now) -> Format.Ring.OFFLINE
+        approximate -> Format.Ring.APPROXIMATE
+        else -> Format.Ring.EXACT
+    }
 }
 
 /**
  * The people a place can be put on: you first, then everyone in your circles who has shared a
- * location, each at their newest exact one from any circle. Someone who shares only roughly (#157)
- * comes last and can't be picked: their dot can be a mile off. Only locations this phone already
- * has are used; nothing is asked for or sent.
+ * location, the most recently heard from first, each at their newest exact location from any
+ * circle. Someone who shares only roughly (#157) comes last and can't be picked: their dot can be
+ * a mile off. Only locations this phone already has are used; nothing is asked for or sent.
  */
 private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
     val names = state.circles.flatMap { it.members }.associate { it.pubkey to it.name }
@@ -313,48 +346,177 @@ private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
         val shared = state.circles.mapNotNull { state.locations[it.id]?.get(pubkey) }
         if (shared.isEmpty()) return@mapNotNull null
         val exact = shared.filter { it.precision == null || it.precision == Precision.EXACT }.maxByOrNull { it.time }
-        PlaceStart(avatarFor(state, pubkey, me, names[pubkey].orEmpty()), exact)
-    }.sortedBy { it.approximate }
+        PlaceStart(avatarFor(state, pubkey, me, names[pubkey].orEmpty()), exact, shared.maxBy { it.time })
+    }.sortedWith(compareBy({ it.info.pubkey != me }, { it.approximate }, { -it.time }))
 }
 
 /** The name a place gets when it's put on someone: "Sam's". None for your own spot. */
 private fun placeName(s: PlaceStart, me: String): String? =
     if (s.info.pubkey == me) null else "${s.info.name}'s".take(40)
 
-/** A row of faces under the place map: tapping one moves the place to where they are. */
+/**
+ * What the row under the map calls each person: "You", otherwise their first name, or their whole
+ * name where two people share a first name.
+ */
+private fun shortNames(starts: List<PlaceStart>, me: String): Map<String, String> {
+    val first = starts.associate { s -> s.info.pubkey to s.info.name.trim().substringBefore(' ').ifBlank { s.info.name } }
+    val shared = first.filterKeys { it != me }.values.groupingBy { it.lowercase() }.eachCount()
+    return starts.associate { s ->
+        val key = s.info.pubkey
+        key to when {
+            key == me -> "You"
+            (shared[first.getValue(key).lowercase()] ?: 0) > 1 -> s.info.name
+            else -> first.getValue(key)
+        }
+    }
+}
+
+/**
+ * A row of faces under the place map: tapping one moves the place to where they are. It shows as
+ * many people as fit without scrolling; when there are more, the last place says "+N" and opens
+ * everyone in a list ([onAll]). Whoever was picked from that list takes a place in the row.
+ */
 @Composable
-private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit, onAll: () -> Unit) {
+    val names = remember(starts) { shortNames(starts, me) }
+    val now = rememberNow()
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val slots = (maxWidth / 68.dp).toInt().coerceAtLeast(2)
+        val slot = maxWidth / slots
+        val shown = if (starts.size <= slots) starts else {
+            val first = starts.take(slots - 1)
+            val chosen = starts.firstOrNull { it.info.pubkey == picked }
+            if (chosen == null || chosen in first) first else first.take(slots - 2) + chosen
+        }
+        Row {
+            shown.forEach { s ->
+                PlaceFace(s, s.ring(now), names.getValue(s.info.pubkey), s.info.pubkey == me, s.info.pubkey == picked, Modifier.width(slot)) { onPick(s) }
+            }
+            if (shown.size < starts.size) MoreFace(starts.size - shown.size, Modifier.width(slot), onAll)
+        }
+    }
+}
+
+/** One person in the row under the place map: their face in its ring, and a short name. */
+@Composable
+private fun PlaceFace(s: PlaceStart, ring: Format.Ring, label: String, isMe: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val tint by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+        label = "place start",
+    )
+    val who = if (isMe) "you" else s.info.name
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(tint)
+            .selectable(selected = selected, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (s.approximate) "${s.info.name}, approximate location only" else "Put the place where $who ${if (isMe) "are" else "is"}"
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        starts.forEach { s ->
-            val selected = s.info.pubkey == picked
-            val label = if (s.info.pubkey == me) "You" else s.info.name
-            val tint by animateColorAsState(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                label = "place start",
-            )
-            Column(
-                Modifier.width(72.dp).clip(RoundedCornerShape(16.dp)).background(tint)
-                    .selectable(selected = selected, role = Role.Button, onClick = { onPick(s) })
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = if (s.approximate) "$label, approximate location only" else "Put the place where $label is"
-                    }
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Avatar(s.info, size = 44.dp, dimmed = s.approximate, showVerified = false)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (s.approximate) Text("Approximate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Avatar(s.info, size = FACE_SIZE, dimmed = s.approximate, showVerified = false, ring = ring)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+/** The last place in the row when not everyone fits: how many more, opening the whole list. */
+@Composable
+private fun MoreFace(more: Int, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Show everyone, $more more" }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // The same size as a face inside its ring, so the row lines up.
+        Box(Modifier.size(FACE_SIZE), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(FACE_SIZE - 10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                Text("+$more", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
+        Spacer(Modifier.height(4.dp))
+        Text("See all", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+    }
+}
+
+/** A face in the row under the place map, ring included. */
+private val FACE_SIZE = 50.dp
+
+/**
+ * Everyone a place can be put on, when there are more than fit in the row: each with their ring
+ * and how exactly this phone knows where they are, and a search box for a long list.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlacePeopleSheet(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit, onDismiss: () -> Unit) {
+    val now = rememberNow()
+    var query by remember { mutableStateOf("") }
+    val shown = remember(starts, query) {
+        val q = query.trim()
+        if (q.isEmpty()) starts else starts.filter { it.info.name.contains(q, ignoreCase = true) || (it.info.pubkey == me && "you".startsWith(q.lowercase())) }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth()) {
+            Text("Put it where someone is", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
+            Caption(
+                "Blue means their exact location. Green means they share only roughly where they are, so a place can't be put on them. Grey means they haven't shared lately: the place goes where they last were.",
+                Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)),
+            )
+            if (starts.size > SEARCH_FROM) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(40) },
+                    label = { Text("Search") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Gutter.fillMaxWidth().padding(bottom = 8.dp),
+                )
+            }
+            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(shown, key = { it.info.pubkey }) { s ->
+                    PlacePersonRow(s, s.info.pubkey == me, s.info.pubkey == picked, now) { onPick(s) }
+                }
+                if (shown.isEmpty()) item { Caption("Nobody here is called \"${query.trim()}\".", Gutter.then(Modifier.padding(vertical = 16.dp))) }
+            }
+        }
+    }
+}
+
+/** More people than this get a search box in the list. */
+private const val SEARCH_FROM = 8
+
+/** One person in the list of everyone: face and ring, name, and how exactly their spot is known. */
+@Composable
+private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now: Long, onClick: () -> Unit) {
+    val loc = s.loc
+    val status = when {
+        loc == null -> if (s.offline(now)) "Offline · approximate location only" else "Approximate location only"
+        s.latest.status == MemberLocation.PAUSED -> "Paused · last shared ${Format.ago(now - loc.time)}"
+        s.offline(now) -> "Offline · last shared ${Format.ago(now - loc.time)}"
+        else -> "Exact location · ${Format.ago(now - loc.time)}"
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            // Someone sharing only roughly can't be picked; the line under their name says why.
+            .then(if (loc != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(s.info, size = 44.dp, dimmed = s.approximate, showVerified = false, ring = s.ring(now))
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(if (isMe) "You" else s.info.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
     }
 }
