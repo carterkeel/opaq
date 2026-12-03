@@ -313,13 +313,24 @@ private fun Modifier.foldUp(fraction: () -> Float): Modifier = clipToBounds().la
 
 /**
  * Someone a place can be put on: [loc] is their newest exact location, null if they share only
- * roughly, and [time] when this phone last heard where they are, exactly or not.
+ * roughly, and [latest] the newest update this phone has from them, exactly or not.
  */
-private class PlaceStart(val info: AvatarInfo, val loc: MemberLocation?, val time: Long) {
+private class PlaceStart(val info: AvatarInfo, val loc: MemberLocation?, val latest: MemberLocation) {
     val approximate get() = loc == null
+    val time get() = latest.time
 
-    /** Blue where this phone knows exactly where they are, green where it knows only roughly. */
-    val ring get() = if (approximate) Format.Ring.APPROXIMATE else Format.Ring.EXACT
+    /** Whether they've paused or not been heard from for a while, as the map shows it. */
+    fun offline(now: Long) = latest.status == MemberLocation.PAUSED || Format.isOffline(latest, now)
+
+    /**
+     * The same ring as on the map: grey for someone paused or offline, otherwise blue where this
+     * phone knows exactly where they are and green where it knows only roughly.
+     */
+    fun ring(now: Long) = when {
+        offline(now) -> Format.Ring.OFFLINE
+        approximate -> Format.Ring.APPROXIMATE
+        else -> Format.Ring.EXACT
+    }
 }
 
 /**
@@ -335,7 +346,7 @@ private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
         val shared = state.circles.mapNotNull { state.locations[it.id]?.get(pubkey) }
         if (shared.isEmpty()) return@mapNotNull null
         val exact = shared.filter { it.precision == null || it.precision == Precision.EXACT }.maxByOrNull { it.time }
-        PlaceStart(avatarFor(state, pubkey, me, names[pubkey].orEmpty()), exact, shared.maxOf { it.time })
+        PlaceStart(avatarFor(state, pubkey, me, names[pubkey].orEmpty()), exact, shared.maxBy { it.time })
     }.sortedWith(compareBy({ it.info.pubkey != me }, { it.approximate }, { -it.time }))
 }
 
@@ -368,6 +379,7 @@ private fun shortNames(starts: List<PlaceStart>, me: String): Map<String, String
 @Composable
 private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit, onAll: () -> Unit) {
     val names = remember(starts) { shortNames(starts, me) }
+    val now = rememberNow()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val slots = (maxWidth / 68.dp).toInt().coerceAtLeast(2)
         val slot = maxWidth / slots
@@ -378,7 +390,7 @@ private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?,
         }
         Row {
             shown.forEach { s ->
-                PlaceFace(s, names.getValue(s.info.pubkey), s.info.pubkey == me, s.info.pubkey == picked, Modifier.width(slot)) { onPick(s) }
+                PlaceFace(s, s.ring(now), names.getValue(s.info.pubkey), s.info.pubkey == me, s.info.pubkey == picked, Modifier.width(slot)) { onPick(s) }
             }
             if (shown.size < starts.size) MoreFace(starts.size - shown.size, Modifier.width(slot), onAll)
         }
@@ -387,7 +399,7 @@ private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?,
 
 /** One person in the row under the place map: their face in its ring, and a short name. */
 @Composable
-private fun PlaceFace(s: PlaceStart, label: String, isMe: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PlaceFace(s: PlaceStart, ring: Format.Ring, label: String, isMe: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val tint by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
         label = "place start",
@@ -402,7 +414,7 @@ private fun PlaceFace(s: PlaceStart, label: String, isMe: Boolean, selected: Boo
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Avatar(s.info, size = FACE_SIZE, dimmed = s.approximate, showVerified = false, ring = s.ring)
+        Avatar(s.info, size = FACE_SIZE, dimmed = s.approximate, showVerified = false, ring = ring)
         Spacer(Modifier.height(4.dp))
         Text(
             label,
@@ -456,7 +468,7 @@ private fun PlacePeopleSheet(starts: List<PlaceStart>, me: String, picked: Strin
         Column(Modifier.fillMaxWidth()) {
             Text("Put it where someone is", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption(
-                "A blue ring means their exact location. Green means they share only roughly where they are, so a place can't be put on them.",
+                "Blue means their exact location. Green means they share only roughly where they are, so a place can't be put on them. Grey means they haven't shared lately: the place goes where they last were.",
                 Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)),
             )
             if (starts.size > SEARCH_FROM) {
@@ -486,7 +498,12 @@ private const val SEARCH_FROM = 8
 @Composable
 private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now: Long, onClick: () -> Unit) {
     val loc = s.loc
-    val status = if (loc == null) "Approximate location only" else "Exact location · ${Format.ago(now - loc.time)}"
+    val status = when {
+        loc == null -> if (s.offline(now)) "Offline · approximate location only" else "Approximate location only"
+        s.latest.status == MemberLocation.PAUSED -> "Paused · last shared ${Format.ago(now - loc.time)}"
+        s.offline(now) -> "Offline · last shared ${Format.ago(now - loc.time)}"
+        else -> "Exact location · ${Format.ago(now - loc.time)}"
+    }
     Row(
         Modifier.fillMaxWidth()
             // Someone sharing only roughly can't be picked; the line under their name says why.
@@ -495,10 +512,10 @@ private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now:
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(s.info, size = 44.dp, dimmed = s.approximate, showVerified = false, ring = s.ring)
+        Avatar(s.info, size = 44.dp, dimmed = s.approximate, showVerified = false, ring = s.ring(now))
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(if (isMe) "You" else s.info.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
     }
