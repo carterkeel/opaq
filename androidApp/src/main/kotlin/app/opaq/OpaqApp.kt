@@ -104,6 +104,10 @@ class OpaqApp : Application() {
         }
         // Tell people when someone joins or leaves their circles, even with the app closed.
         scope.launch { engine.notices.collect { notify(it) } }
+        // The Quick Settings tile and long-press shortcuts follow sharing and the circles (QuickControls).
+        scope.launch {
+            engine.state.map { QuickControls.summary(it) }.distinctUntilChanged().collect { QuickControls.refresh(this@OpaqApp, it) }
+        }
     }
 
     /**
