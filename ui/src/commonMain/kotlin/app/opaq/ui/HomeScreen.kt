@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -815,6 +816,10 @@ private fun PeopleList(
     // One list per circle: rows animate when someone joins or moves inside a circle, but switching
     // circles must not slide the old rows into the new ones (it looked like every row left and came back).
     key(circle.id) {
+    // Rows that come with a new circle pop in one after another, like the people on the map. Rows
+    // that scroll into view later, or join a circle already showing, just appear.
+    var intro by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(1200); intro = false }
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
@@ -867,7 +872,14 @@ private fun PeopleList(
                 }
             }
         }
-        items(circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }, key = { it.pubkey }) { m ->
+        itemsIndexed(circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }, key = { _, m -> m.pubkey }) { index, m ->
+            val pop = remember { Animatable(if (intro) 0f else 1f) }
+            LaunchedEffect(Unit) {
+                if (pop.value < 1f) {
+                    delay(minOf(index, 9) * 45L)
+                    pop.animateTo(1f, tween(320, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+                }
+            }
             val info = avatarFor(state, m.pubkey, me, m.name)
             val loc = locs[m.pubkey]
             val offline = m.pubkey != me && Format.isOffline(loc, now)
@@ -875,6 +887,13 @@ private fun PeopleList(
             Row(
                 Modifier
                     .animateItem()
+                    .graphicsLayer {
+                        val v = pop.value
+                        alpha = v
+                        scaleX = 0.92f + 0.08f * v
+                        scaleY = 0.92f + 0.08f * v
+                        translationY = (1f - v) * 12.dp.toPx()
+                    }
                     .fillMaxWidth()
                     .personPress(enabled = m.pubkey != me, onClick = { onPerson(m.pubkey) }, onLongPress = { menuAt = it })
                     .padding(start = 24.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
