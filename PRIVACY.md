@@ -13,7 +13,6 @@ Phones exchange encrypted messages through public [Nostr](https://nostr.com) rel
 | When you publish, and how often | Updates go out about every 10 seconds while moving and every 5 minutes while still, plus one when you start or stop moving. A relay can tell roughly whether you're moving. Timestamps it sees are blurred by up to 15 seconds. |
 | The size of each event | Location updates are padded to one fixed size, so their size reveals nothing. |
 | When a circle changes | Key rotations, joins and removals send a burst of messages. |
-| That an update was probably asked for | Anyone in a circle can ask a member's phone for a fresh update. The request is a sealed message, and the update that answers it follows shortly after, so a relay can guess the two are linked. It can't read either. Phones answer only while already sharing with that circle, at most once every 2 minutes per person and 20 times an hour. |
 
 A relay **can't** see where you are, your name or photo, who sent a message (messages are signed by throwaway or hourly keys, and addressed to rotating inbox tags rather than your public key), your activity, speed or battery, or whether you share exactly or approximately.
 

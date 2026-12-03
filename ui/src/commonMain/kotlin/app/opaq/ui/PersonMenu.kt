@@ -82,8 +82,8 @@ fun Modifier.personPress(enabled: Boolean, onClick: () -> Unit, onLongPress: (at
 }
 
 /**
- * What a long press on someone in a people list offers: ask their phone for their location, rename
- * them on this phone, directions to them, and (for the circle's admin) remove them, after asking.
+ * What a long press on someone in a people list offers: rename them on this phone, directions to
+ * them, and (for the circle's admin) remove them, after asking.
  *
  * It pops in where the finger was ([at], within the row it belongs to) and closes when you tap
  * anywhere else. [circleId] is a real circle they're in: in Everyone, the one their newest update
@@ -95,7 +95,6 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
     val member = circle.members.firstOrNull { it.pubkey == pubkey } ?: return
     val info = avatarFor(state, pubkey, me, member.name)
     val loc = state.locations[circleId]?.get(pubkey)
-    val now = rememberNow()
     val haptics = rememberHaptics()
     val gate = LocalPinGate.current
     val contact = state.contacts[pubkey]
@@ -133,13 +132,6 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
                     modifier = Modifier.widthIn(min = 232.dp, max = 300.dp),
                 ) {
                     Column(Modifier.padding(top = if (below) ARROW_HEIGHT + 6.dp else 6.dp, bottom = if (below) 6.dp else ARROW_HEIGHT + 6.dp)) {
-                        val why = cantAskBecause(info.name, loc, now)
-                        MenuItem(
-                            "Ask for their location",
-                            AppIcons.Refresh,
-                            note = why,
-                            enabled = why == null && circle.confirmed,
-                        ) { onDismiss(); haptics.confirm(); actions.requestLocation(circleId, pubkey, info.name) }
                         MenuItem("Rename", AppIcons.Edit) { onDismiss(); renaming = true }
                         if (loc != null) MenuItem("Directions", AppIcons.Directions) { onDismiss(); directions = true }
                         if (circle.adminPubkey == me && pubkey != me) {
@@ -173,22 +165,16 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
 private fun MenuItem(
     title: String,
     icon: ImageVector,
-    note: String? = null,
-    enabled: Boolean = true,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    val tint = if (enabled) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     Row(
-        Modifier.clickable(enabled = enabled, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 10.dp),
+        Modifier.clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

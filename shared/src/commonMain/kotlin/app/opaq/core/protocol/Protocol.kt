@@ -162,9 +162,8 @@ data class RemovedBody(
 data class LeftBody(override val from: String, override val ts: Long, val circle: String) : Body()
 
 /**
- * A member asks someone in [circle] for their location now (#149). If they're sharing with the
- * circle, their phone takes a fresh fix and sends it as a normal location update. Older apps
- * can't read it and ignore it.
+ * Asking someone in [circle] for their location now (#149). The feature has been removed: this app
+ * never sends one, and ignores those from older versions. Kept only so they still decode.
  */
 @Serializable
 @SerialName("loc_req")

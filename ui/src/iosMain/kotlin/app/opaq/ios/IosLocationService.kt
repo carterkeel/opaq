@@ -10,6 +10,7 @@ import platform.UIKit.UIApplication
 import app.opaq.core.Engine
 import app.opaq.core.MotionPolicy
 import app.opaq.core.model.LocationSample
+import app.opaq.core.model.MemberLocation
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +53,6 @@ import platform.CoreMotion.CMMotionActivityManager
 import platform.Foundation.NSBundle
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSDate
-import platform.Foundation.NSUserDefaults
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.timeIntervalSinceNow
 import platform.UIKit.UIDevice
@@ -65,11 +65,12 @@ import platform.darwin.dispatch_get_main_queue
  *
  * iOS suspends apps freely; Opaq stays running only while location updates are on. So
  * updates stay on the whole time sharing is on (GPS while moving, coarse while still) with
- * automatic pausing off, inside a [CLBackgroundActivitySession]: without one, iOS froze Opaq
- * within minutes of the phone going still and the circle saw it offline (#165). The session makes iOS
- * show the blue location pill, the counterpart of Android's persistent notification. People with
- * Always access can hide it in Settings ([setShowIndicator]); that also ends the session, so iOS
- * may then freeze Opaq while the phone is still. Significant-change monitoring makes iOS
+ * automatic pausing off. With While Using access that needs a [CLBackgroundActivitySession]
+ * ([wantsSession]), which brings a blue location pill nobody can swipe away. With Always access
+ * there's no session: a still phone asks for 100 m instead ([applyStillAccuracy]), which iOS counts
+ * as using location, and the pill iOS shows on the Dynamic Island can be swiped away (Settings →
+ * Sharing shows how, [PillSwipeHint]). Whether that keeps iOS from freezing Opaq while still, as
+ * the session did (#165), is being checked on real phones. Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
  * Two things stand in for Android's significant-motion sensor, so a walk or drive is noticed
@@ -139,32 +140,14 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     val hasPermission: Boolean get() = authorization.value.let { it == kCLAuthorizationStatusAuthorizedAlways || it == kCLAuthorizationStatusAuthorizedWhenInUse }
     val hasAlways: Boolean get() = authorization.value == kCLAuthorizationStatusAuthorizedAlways
 
-    private val _showIndicator = MutableStateFlow(
-        NSUserDefaults.standardUserDefaults.objectForKey(SHOW_INDICATOR_KEY) == null ||
-            NSUserDefaults.standardUserDefaults.boolForKey(SHOW_INDICATOR_KEY),
-    )
     /**
-     * Whether to show the blue location pill (Dynamic Island or status bar) while sharing in the
-     * background, and with it hold the background session that keeps Opaq running while the phone
-     * is still. On unless the person turned it off in Settings → Sharing. iOS only honours "off"
-     * with Always access; with While Using it shows the pill anyway, so the session stays too.
-     * With it off, nothing at the top of the screen shows that sharing is on, and iOS may freeze
-     * Opaq while the phone is still.
+     * The background session is held only with While Using access, where iOS needs it to keep
+     * location going in the background and shows its pill anyway. With Always access Opaq runs
+     * without it: the session's pill can't be swiped away, the one iOS shows without it can.
+     * (Settings → Sharing used to have a "Show blue location pill" switch; its old answer, stored as
+     * `showLocationIndicator`, is no longer read.)
      */
-    val showIndicator: StateFlow<Boolean> = _showIndicator.asStateFlow()
-
-    fun setShowIndicator(show: Boolean) {
-        _showIndicator.value = show
-        NSUserDefaults.standardUserDefaults.setBool(show, SHOW_INDICATOR_KEY)
-        if (publishJob?.isActive == true && canRunInBackground) {
-            manager.showsBackgroundLocationIndicator = show
-            if (wantsSession) startBackgroundSession() else stopBackgroundSession()
-            if (highAccuracy == false) applyStillAccuracy()
-        }
-    }
-
-    /** The session brings the pill with it, so it's held only where the pill shows anyway. */
-    private val wantsSession: Boolean get() = showIndicator.value || !hasAlways
+    private val wantsSession: Boolean get() = !hasAlways
 
     init {
         manager.delegate = delegate
@@ -195,15 +178,6 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 .distinctUntilChanged()
                 // Wake the loop too: while still it sleeps up to 30 s between checks.
                 .collect { policy.publishSoon(); wake.trySend(Unit) }
-        }
-        // Someone in a circle asked where we are (#149): GPS now, and the fresh fix goes out at once.
-        scope.launch(Dispatchers.Main) {
-            engine.locationRequests.collect {
-                if (publishJob?.isActive != true) return@collect
-                policy.requestRefresh(nowSeconds(), always = true)
-                adjustAccuracy()
-                wake.trySend(Unit)
-            }
         }
     }
 
@@ -260,7 +234,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (authorization.value == kCLAuthorizationStatusAuthorizedWhenInUse) manager.requestAlwaysAuthorization()
         if (canRunInBackground) {
             manager.allowsBackgroundLocationUpdates = true
-            manager.showsBackgroundLocationIndicator = showIndicator.value
+            manager.showsBackgroundLocationIndicator = false // While Using shows it anyway
         }
         setAccuracy(high = true)
         startBackgroundSession()
@@ -289,7 +263,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // than at the next interval: the relays never saw the missed one.
                 if (policy.shouldPublish(now) || (missed && engine.canPublishNow())) {
                     val battery = batteryPercent()
-                    val status = if (battery != null && battery <= 5) "low battery" else null
+                    val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
                     policy.snapshot(battery, status, now)?.let { loc ->
                         policy.markPublished(now)
                         val sent = withContext(Dispatchers.Default) { runCatching { engine.publishLocation(loc) }.getOrDefault(false) }
@@ -332,7 +306,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     private fun startBackgroundSession() {
         if (backgroundSession != null || !canRunInBackground) return
         if (!wantsSession) {
-            engine.diagnostic("Background session: off (blue pill hidden)")
+            engine.diagnostic("Background session: not needed (Always access)")
             return
         }
         serviceSession = CLServiceSession.sessionRequiringAuthorization(
@@ -358,12 +332,22 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     }
 
     private fun stopBackgroundSession(log: Boolean = true) {
-        if (log && backgroundSession != null) engine.diagnostic("Background session: off (blue pill hidden)")
+        if (log && backgroundSession != null) engine.diagnostic("Background session: off (Always access)")
         backgroundSession?.invalidate()
         backgroundSession = null
         serviceSession?.invalidate()
         serviceSession = null
         sessionNote = null
+    }
+
+    /**
+     * Location access changed while sharing (While Using to Always, say): take up or drop the
+     * background session to match ([wantsSession]), and the still accuracy that goes with it.
+     */
+    private fun followPermission() {
+        if (publishJob?.isActive != true || !canRunInBackground || wantsSession == (backgroundSession != null)) return
+        if (wantsSession) startBackgroundSession() else stopBackgroundSession()
+        if (highAccuracy == false) applyStillAccuracy()
     }
 
     /**
@@ -429,8 +413,8 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     private fun nowSeconds(): Long = NSDate().timeIntervalSince1970.toLong()
 
     /**
-     * GPS while moving; the coarsest location iOS has (about 3 km, mostly from cell towers) while
-     * still with the pill showing, at far less battery than GPS (#165); 100 m while still without
+     * GPS while moving; while still, the coarsest location iOS has (about 3 km, mostly from cell
+     * towers) inside the background session, at far less battery than GPS (#165), or 100 m without
      * it ([applyStillAccuracy]).
      * Leaving the geofence, Core Motion, a significant location change or a coarse fix clearly
      * away from [stillSpot] switches back to GPS.
@@ -451,13 +435,13 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     }
 
     /**
-     * Still: 3 km while the background session (and its pill) holds Opaq awake. Without the pill
-     * nothing else does, so ask for 100 m instead: iOS counts that as using location and keeps
-     * Opaq running, at more battery, with only the small arrow by the clock showing.
+     * Still: 3 km while the background session holds Opaq awake (While Using). With Always access
+     * there's no session, so ask for 100 m instead: iOS counts that as using location and keeps
+     * Opaq running, at more battery.
      */
     private fun applyStillAccuracy() {
         val coarse = wantsSession
-        engine.diagnostic(if (coarse) "Location: coarse (still)" else "Location: 100 m (still, no pill)")
+        engine.diagnostic(if (coarse) "Location: coarse (still)" else "Location: 100 m (still, no session)")
         manager.desiredAccuracy = if (coarse) kCLLocationAccuracyThreeKilometers else kCLLocationAccuracyHundredMeters
     }
 
@@ -505,6 +489,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             }
             _authorization.value = manager.authorizationStatus
             update()
+            followPermission()
         }
     }
 
@@ -512,7 +497,6 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         // Often enough that a 10 s moving update goes out close to when it's due.
         /** How long Core Motion has to keep saying "walking" before GPS goes on. */
         const val WALK_CONFIRM_SECONDS = 30L
-        const val SHOW_INDICATOR_KEY = "showLocationIndicator"
         const val MONITOR_NAME = "opaq"
         const val STILL_REGION = "still"
         const val STILL_RADIUS = 100.0

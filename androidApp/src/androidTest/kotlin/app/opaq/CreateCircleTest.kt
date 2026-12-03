@@ -17,6 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.util.regex.Pattern
 
 /**
  * Smoke test of the first-run path, driven through the real screen like a person would (UI
@@ -318,7 +319,7 @@ class CreateCircleTest {
 
         // A short invite link (#195) nobody published: the join screen looks for it on the relays,
         // then says it couldn't find it.
-        waitFor("Invite")
+        waitForHome()
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/j#AUs3Qm2xVb9TpL4wYc8RnD3sFgH6jZ1aEuQ5"), context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -380,7 +381,14 @@ class CreateCircleTest {
         // Place alerts (#151): add one where the map is, see it listed, then delete it.
         waitFor("Place alerts").click()
         waitFor("Add a place").click()
-        waitFor("Move the map and tap where the place should be.")
+        // Once this phone has shared a location, a row of people (you first) moves the place to them.
+        val placeHint = device.wait(Until.findObject(By.text(Pattern.compile("Tap someone to go to them.*|Move the map and tap where.*"))), 20_000)
+            ?: run { logScreen(); error("The new place hint didn't appear") }
+        if (placeHint.text.startsWith("Tap someone")) {
+            waitFor("You").click()
+            device.wait(Until.findObject(By.text(Pattern.compile("Where you (are now|were).*"))), 10_000)
+                ?: run { logScreen(); error("Tapping You didn't move the place to you") }
+        }
         val placeName = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: error("no place name field")
         placeName.click()
         placeName.text = "Home"
