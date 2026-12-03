@@ -214,7 +214,6 @@ fun HomeScreen(
     // to pop each one away just before the menu's edge reaches it.
     var toggleBounds by remember { mutableStateOf(Rect.Zero) }
     var settingsBounds by remember { mutableStateOf(Rect.Zero) }
-    var locateBounds by remember { mutableStateOf(Rect.Zero) }
     var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
@@ -418,10 +417,8 @@ fun HomeScreen(
             // nearest button fades first and the farthest last, and they come back in the opposite order.
             val growToToggle = coverGrow(toggleBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
             val growToSettings = coverGrow(settingsBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
-            val growToLocate = coverGrow(locateBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = true)
             val toggleAt by rememberUpdatedState(growToToggle)
             val settingsAt by rememberUpdatedState(growToSettings)
-            val locateAt by rememberUpdatedState(growToLocate)
 
             // Floating controls over the map.
             Row(
@@ -507,8 +504,8 @@ fun HomeScreen(
                     personMenu = personMenu,
                 )
             }
-            // The locate button also checks where you are (#115): the phone takes a fresh GPS fix and
-            // sends it if the shared one was off, and the map follows you there when it arrives.
+            // Tapping yourself in the people list also checks where you are (#115): the phone takes a fresh
+            // GPS fix and sends it if the shared one was off, and the map follows you there when it arrives.
             var followMeUntil by remember { mutableLongStateOf(0L) }
             val myLoc = locs[me]
             LaunchedEffect(myLoc?.lat, myLoc?.lon) {
@@ -522,7 +519,7 @@ fun HomeScreen(
 
             if (landscape) {
                 val gap = with(density) { 16.dp.toPx() }
-                // Recenter, and a button that brings the panel back, in the map's bottom corner.
+                // A button that brings the panel back, in the map's bottom corner.
                 val hiddenFraction = (panelOffset / panelW).coerceIn(0f, 1f)
                 Row(
                     Modifier
@@ -544,9 +541,7 @@ fun HomeScreen(
                                 Text("${circle.members.size}", style = MaterialTheme.typography.titleSmall)
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
-                    MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
                 }
                 Text(
                     MAP_ATTRIBUTION,
@@ -581,7 +576,7 @@ fun HomeScreen(
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
                             SheetHeader(circle, combined = isEveryone, search = peopleSearch, onOpenSearch = { peopleSearch.open = true })
-                            people { pubkey -> if (!flyTo(pubkey)) openProfile(pubkey) }
+                            people { pubkey -> if (pubkey == me) centerOnMe() else if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
                 }
@@ -596,22 +591,9 @@ fun HomeScreen(
                     )
                 }
             } else {
-            // Recenter button and map credits ride just above the sheet, and fade out as it nears the top.
-            val buttonSize = with(density) { 44.dp.toPx() }
+            // The map credits ride just above the sheet, and fade out as it nears the top.
             val gap = with(density) { 16.dp.toPx() }
-            val minY = insetTop + with(density) { 72.dp.toPx() }
-            val floatY = (sheetY - buttonSize - gap).coerceAtLeast(minY)
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(-(gap + insetRight).roundToInt(), floatY.roundToInt()) }
-                    .alpha(floatAlpha)
-                    .onGloballyPositioned { locateBounds = it.boundsInRoot() }
-                    .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), locateAt) },
-            ) {
-                MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
-            }
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
@@ -653,7 +635,10 @@ fun HomeScreen(
                         SheetHeader(circle, combined = isEveryone, search = peopleSearch, onOpenSearch = { peopleSearch.open = true; settle(0f, topGap) })
                     }
                     people { pubkey ->
-                        if (flyTo(pubkey)) {
+                        if (pubkey == me) {
+                            centerOnMe()
+                            if (sheetY < defaultY - 2f) settle(0f, defaultY)
+                        } else if (flyTo(pubkey)) {
                             if (sheetY < defaultY - 2f) settle(0f, defaultY)
                         } else {
                             openProfile(pubkey)
