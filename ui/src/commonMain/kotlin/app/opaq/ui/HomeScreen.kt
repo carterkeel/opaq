@@ -392,20 +392,14 @@ fun HomeScreen(
                 minOf(maxWidth.toPx() - 2 * menuLeft, (if (landscape) 340.dp else 420.dp).toPx()).coerceAtLeast(280.dp.toPx())
             }
             // The menu's edge is drawn from circleGrow, so a button is covered once circleGrow passes the
-            // value that brings the edge to it. Each pops away a little before that, and back a little after.
-            val popLead = 0.07f
+            // value that brings the edge to it. Each fades over the stretch just before that, so the
+            // nearest button fades first and the farthest last, and they come back in the opposite order.
             val growToToggle = coverGrow(toggleBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
             val growToSettings = coverGrow(settingsBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
             val growToLocate = coverGrow(locateBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = true)
             val toggleAt by rememberUpdatedState(growToToggle)
             val settingsAt by rememberUpdatedState(growToSettings)
             val locateAt by rememberUpdatedState(growToLocate)
-            val toggleGone by remember { derivedStateOf { circleGrow.value > toggleAt - popLead } }
-            val settingsGone by remember { derivedStateOf { circleGrow.value > settingsAt - popLead } }
-            val locateGone by remember { derivedStateOf { circleGrow.value > locateAt - popLead } }
-            val toggleScale by animateFloatAsState(if (toggleGone) 0f else 1f, popSpec(toggleGone))
-            val settingsScale by animateFloatAsState(if (settingsGone) 0f else 1f, popSpec(settingsGone))
-            val locateScale by animateFloatAsState(if (locateGone) 0f else 1f, popSpec(locateGone))
 
             // Floating controls over the map.
             Row(
@@ -437,11 +431,11 @@ fun HomeScreen(
                 // tap resumes those circles rather than pausing everything.
                 val sharingCircles = state.circles.filter { it.confirmed }
                 val allCirclesPaused = sharingCircles.isNotEmpty() && sharingCircles.all { it.paused }
-                // Popping away as the circle menu's edge reaches them, and back as it leaves them.
+                // Fading as the circle menu's edge nears them, and back as it leaves them.
                 Box(
                     Modifier
                         .onGloballyPositioned { toggleBounds = it.boundsInRoot() }
-                        .graphicsLayer { scaleX = toggleScale; scaleY = toggleScale; alpha = if (toggleScale > 0f) 1f else 0f },
+                        .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, toggleAt) },
                 ) {
                 SharingToggle(state.sharing && !allCirclesPaused) {
                     if (state.sharing && allCirclesPaused) {
@@ -462,7 +456,7 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { settingsBounds = it.boundsInRoot() }
-                        .graphicsLayer { scaleX = settingsScale; scaleY = settingsScale; alpha = if (settingsScale > 0f) 1f else 0f },
+                        .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, settingsAt) },
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
@@ -588,7 +582,7 @@ fun HomeScreen(
                     .offset { IntOffset(-(gap + insetRight).roundToInt(), floatY.roundToInt()) }
                     .alpha(floatAlpha)
                     .onGloballyPositioned { locateBounds = it.boundsInRoot() }
-                    .graphicsLayer { scaleX = locateScale; scaleY = locateScale },
+                    .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, locateAt) },
             ) {
                 MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
             }
@@ -1157,8 +1151,10 @@ private fun coverGrow(target: Rect, from: Rect, menuWidth: Float, menuHeight: Fl
     return maxOf(gx, gy).coerceAtLeast(0f)
 }
 
-/** A quick pop: away fast, back slightly slower. */
-private fun popSpec(away: Boolean) = tween<Float>(if (away) 110 else 170, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+/** How much of a button shows while the menu is [grow] open and its edge reaches the button at [reachedAt]: it fades over the last [FADE_SPAN] of growth before that. */
+private fun fadeBeforeMenu(grow: Float, reachedAt: Float): Float = (1f - (grow - (reachedAt - FADE_SPAN)) / FADE_SPAN).coerceIn(0f, 1f)
+
+private const val FADE_SPAN = 0.2f
 
 /**
  * The circle button's height, and the menu's top that replaces it. Fixed, because a tappable
