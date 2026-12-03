@@ -443,6 +443,8 @@ class StoreScreenshots {
         )
         waitFor("Sam", 40_000)
         Thread.sleep(6_000)
+        // Read the screen while it animates instead of waiting for it to go idle.
+        androidx.test.uiautomator.Configurator.getInstance().waitForIdleTimeout = 0
         fun track(label: String, ms: Long = 2_500) {
             val start = System.currentTimeMillis()
             val ys = mutableListOf<String>()
@@ -501,8 +503,9 @@ class StoreScreenshots {
         }
         val sam2 = waitFor("Sam").visibleBounds
         mark("slow pull down")
-        device.swipe(sam2.centerX(), sam2.centerY(), sam2.centerX(), sam2.centerY() + 400, 80)
-        track("slow pull down")
+        // 800 px over ~1 s: past half-way between the sheet's positions, slow enough not to fling.
+        device.swipe(sam2.centerX(), sam2.centerY(), sam2.centerX(), sam2.centerY() + 800, 200)
+        track("slow pull down", 4_000)
         if (device.hasObject(By.text("Rename"))) { device.pressBack(); Thread.sleep(800) }
         val count3 = device.findObjects(By.textEndsWith("circles")).minByOrNull { it.visibleBounds.top }?.visibleBounds
         if (count3 != null && count3.top > device.displayHeight / 3) {
