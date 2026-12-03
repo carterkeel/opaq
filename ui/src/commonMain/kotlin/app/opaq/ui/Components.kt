@@ -597,6 +597,12 @@ object AppIcons {
         moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f)
     }
 
+    /** A magnifying glass. */
+    val Search: ImageVector = stroke("Search") {
+        moveTo(17f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 4f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 17f, 10.5f); close()
+        moveTo(15.2f, 15.2f); lineTo(20f, 20f)
+    }
+
     val Close: ImageVector = stroke("Close") {
         moveTo(6f, 6f); lineTo(18f, 18f)
         moveTo(18f, 6f); lineTo(6f, 18f)
