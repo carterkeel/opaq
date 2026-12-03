@@ -1,0 +1,70 @@
+Run 47005420883 on list-switch-fix (5f09f730de771d26bb9341ff3f93675ea6b4bb4b)
+55:12-03 00:45:59.480 D/AndroidRuntime( 6178): >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+156:12-03 00:45:59.487 I/AndroidRuntime( 6178): Using default boot image
+157:12-03 00:45:59.487 I/AndroidRuntime( 6178): Leaving lock profiling enabled
+195:12-03 00:45:59.738 D/AndroidRuntime( 6178): Calling main entry com.android.commands.am.Am
+1178:12-03 00:46:09.229 E/RecoverySnapshotStorage(  526): java.io.FileNotFoundException: /data/system/recoverablekeystore/snapshots/10131.xml: open failed: ENOENT (No such file or directory)
+1188:12-03 00:46:09.229 E/RecoverySnapshotStorage(  526): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+1202:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): [WrappingKeyManager] InternalRecoveryServiceException during wrapping key generation [CONTEXT service_id=172 ]
+1203:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): android.security.keystore.recovery.InternalRecoveryServiceException: Failed to import secret key.
+1204:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): 	at android.security.keystore.recovery.RecoveryController.wrapUnexpectedServiceSpecificException(RecoveryController.java:783)
+1219:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): Caused by: android.os.ServiceSpecificException: Failed to import secret key. (code 22)
+1220:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3071)
+1221:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): 	at android.os.Parcel.createException(Parcel.java:3041)
+1222:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): 	at android.os.Parcel.readException(Parcel.java:3024)
+1223:12-03 00:46:09.234 W/RecoverableKeyStoreGms( 5878): 	at android.os.Parcel.readException(Parcel.java:2966)
+1245:12-03 00:46:09.340 E/dlpn    ( 5786): RuntimeException while executing runnable dlqc{qze@3b89c1c} with executor MoreExecutors.directExecutor()
+1246:12-03 00:46:09.340 E/dlpn    ( 5786): java.lang.NullPointerException: Attempt to get length of null array
+1345:12-03 00:46:09.837 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.tron.metrics(change count changed - expected 2  but was 0), resolution=null}]
+1385:12-03 00:46:09.865 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.tron.metrics(change count changed - expected 2  but was 0), resolution=null}]
+1507:12-03 00:46:10.174 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.auth.easyunlock(change count changed - expected 1  but was 0), resolution=null}]
+1536:12-03 00:46:10.177 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.magictether(change count changed - expected 1  but was 0), resolution=null}]
+1774:12-03 00:46:11.286 W/PeoplePU( 5878): java.lang.IllegalArgumentException: Unknown component: ComponentInfo{com.google.android.syncadapters.contacts/com.google.android.syncadapters.contacts.ProxyGalProvider}
+1775:12-03 00:46:11.286 W/PeoplePU( 5878): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3061)
+1776:12-03 00:46:11.286 W/PeoplePU( 5878): 	at android.os.Parcel.createException(Parcel.java:3041)
+1777:12-03 00:46:11.286 W/PeoplePU( 5878): 	at android.os.Parcel.readException(Parcel.java:3024)
+1778:12-03 00:46:11.286 W/PeoplePU( 5878): 	at android.os.Parcel.readException(Parcel.java:2966)
+1793:12-03 00:46:11.286 W/PeoplePU( 5878): Caused by: android.os.RemoteException: Remote stack trace:
+1894:12-03 00:46:11.961 I/SemanticLocation( 5786): java.io.FileNotFoundException: /data/user/0/com.google.android.gms/files/model_bundle_metadata.pb: open failed: ENOENT (No such file or directory)
+1918:12-03 00:46:11.961 I/SemanticLocation( 5786): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+1956:12-03 00:46:12.244 I/SemanticLocation( 5786): java.io.FileNotFoundException: /data/user/0/com.google.android.gms/files/model_bundle_metadata.pb: open failed: ENOENT (No such file or directory)
+1972:12-03 00:46:12.244 I/SemanticLocation( 5786): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+2007:12-03 00:46:12.350 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.maps#com.google.android.gms(change count changed - expected 3  but was 0), resolution=null}]
+2094:12-03 00:46:12.440 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.phonesky_recovery(change count changed - expected 1  but was 0), resolution=null}]
+2126:12-03 00:46:12.487 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.vision(change count changed - expected 1  but was 0), resolution=null}]
+2158:12-03 00:46:12.528 W/AsyncOperation( 5786): OperationException[Status{statusCode=Stale snapshot for com.google.android.gms.trustagent.activeunlock.primary#com.google.android.gms(change count changed - expected 1  but was 0), resolution=null}]
+2656:12-03 00:46:13.047 W/Conscrypt( 5878): Could not set socket write timeout: java.net.SocketException: Socket closed
+2663:12-03 00:46:13.073 W/Conscrypt( 5878): Could not set socket write timeout: java.net.SocketException: Socket closed
+4878:12-03 00:46:16.486 E/A       ( 1750): java.util.concurrent.CancellationException: Task was cancelled.
+4895:12-03 00:46:16.491 E/BgTaskExecutorImpl( 1750): java.util.concurrent.CancellationException: Task was cancelled.
+5308:12-03 00:46:17.972 E/A       ( 1750): java.util.concurrent.CancellationException: Task was cancelled.
+5324:12-03 00:46:17.975 E/BgTaskExecutorImpl( 1750): java.util.concurrent.CancellationException: Task was cancelled.
+5706:12-03 00:46:20.775 W/Conscrypt( 5878): Could not set socket write timeout: java.net.SocketException: Socket closed
+5876:12-03 00:46:21.027 W/Conscrypt( 5878): Could not set socket write timeout: java.net.SocketException: Socket closed
+6572:12-03 00:46:22.343 I/OpaqStore( 6207): mark drag in Friends
+7149:12-03 00:46:24.911 W/TapAndPay( 5786): java.lang.NullPointerException: NfcAdapter is null
+9341:12-03 00:46:27.440 I/OpaqStore( 6207): mark to Everyone
+9549:12-03 00:46:32.768 I/OpaqStore( 6207): mark drag in Everyone
+9822:12-03 00:46:44.753 I/OpaqStore( 6207): mark drag just after switching
+10001:12-03 00:46:50.342 I/OpaqStore( 6207): mark slow pull down
+10066:12-03 00:47:00.680 W/GLSUser ( 5786): [AppCertManager] Exception while requesting key: 
+10067:12-03 00:47:00.680 W/GLSUser ( 5786): java.util.concurrent.ExecutionException: avvw: Parse Proto Exception.
+10082:12-03 00:47:00.680 W/GLSUser ( 5786): Caused by: avvw: Parse Proto Exception.
+10521:12-03 00:47:25.939 W/TapAndPay( 5786): java.lang.NullPointerException: NfcAdapter is null
+10608:12-03 00:47:35.815 I/OpaqStore( 6207): mark menu with the sheet up
+10664:12-03 00:47:37.987 I/OpaqStore( 6207): pulled up: 78:423/316 227:423/316 380:423/316 463:423/316 545:423/316 637:423/316 741:423/316
+10665:12-03 00:47:37.987 I/OpaqStore( 6207): drag in Friends: 874:426/316 996:423/316 1112:423/316 1214:423/316 1315:423/316 1431:423/316 1547:423/316 1664:423/316 1770:423/316 1862:423/316 1973:423/316 2086:423/316 2165:423/316 2245:423/316 2328:423/316 2410:423/316 2494:423/316
+10666:12-03 00:47:37.987 I/OpaqStore( 6207): switched to Everyone: 1559:423/316 1654:423/316 1769:423/316 1897:423/316 2117:423/316 2234:423/316 2333:423/316 2419:423/316 2513:423/316 2600:423/316 2696:423/316 2844:423/316 2945:423/316
+10667:12-03 00:47:37.987 I/OpaqStore( 6207): drag in Everyone: 1182:423/316 1340:423/316 1424:423/316 1509:423/316 1614:423/316 1711:423/316 2046:423/316 2120:423/316 2196:423/316 2278:423/316 2362:423/316 2440:423/316
+10668:12-03 00:47:37.987 I/OpaqStore( 6207): back to Friends: 1299:423/316 1412:423/316 1518:423/316 1630:423/316 1736:423/316 1861:423/316 2003:423/316
+10669:12-03 00:47:37.987 I/OpaqStore( 6207): drag just after switching: 846:427/316 942:423/316 1045:423/316 1160:423/316 1247:423/316 1341:423/316 1444:423/316 1542:423/316 1624:423/316 1701:423/316 1778:423/316 1855:423/316 1929:423/316 2003:423/316 2077:423/316 2153:423/316 2228:423/316 2305:423/316 2384:423/316 2462:423/316
+10670:12-03 00:47:37.987 I/OpaqStore( 6207): slow pull down: 1042:1754/1653 1134:1760/1653 1220:1760/1653 1308:1760/1653 1399:1760/1653 1477:1760/1653 1555:1760/1653 1632:1760/1653 1709:1760/1653 1786:1760/1653 1860:1760/1653 1935:1760/1653 2009:1760/1653 2085:1760/1653 2160:1760/1653 2237:1760/1653 2311:1760/1653 2389:1760/1653 2465:1760/1653 2542:1760/1653 2617:1760/1653 2691:1760/1653 2765:1760/1653 2841:1760/1653 2915:1760/1653 2993:1760/1653 3068:1760/1653 3148:1760/1653 3223:1760/1653 3300:1760/1653 3377:1760/1653 3452:1760/1653 3530:1760/1653 3605:1760/1653 3681:1760/1653 3757:1760/1653 3849:1760/1653 3924:1760/1653 4000:1760/1653
+10772:12-03 00:47:38.786 W/A       ( 1750): DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@ebc909c)
+10798:12-03 00:47:38.844 W/A       ( 1750): DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@ebc909c)
+10821:12-03 00:47:38.890 W/A       ( 1750): com.google.android.apps.search.googleapp.discover.v.i: DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@ebc909c)
+10837:12-03 00:47:38.890 W/A       ( 1750): Caused by: DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@ebc909c)
+10856:12-03 00:47:39.173 W/CorpusConfigHelper( 1750): android.util.MalformedJsonException: Use JsonReader.setLenient(true) to accept malformed JSON at line 123 column 2
+10943:12-03 00:47:39.863 I/AndroidRuntime( 6178): VM exiting with result code 0.
+11070:12-03 00:47:40.883 W/AlarmManager( 5786): java.lang.IllegalArgumentException: alarm "NetworkLocationLocator" has short window length
+11183:12-03 00:47:43.593 W/DemoModeController(  835): Error running demo command, intent=Intent { act=com.android.systemui.demo flg=0x400010 (has extras) } java.lang.NullPointerException
+11187:12-03 00:47:43.601 I/ChimeraSrvcProxy( 5786): NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl

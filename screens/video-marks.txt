@@ -1,0 +1,6 @@
+23.0          1796258782.343  6207  6232 I OpaqStore: mark drag in Friends
+28.1          1796258787.440  6207  6232 I OpaqStore: mark to Everyone
+33.4          1796258792.768  6207  6232 I OpaqStore: mark drag in Everyone
+45.4          1796258804.753  6207  6232 I OpaqStore: mark drag just after switching
+51.0          1796258810.342  6207  6232 I OpaqStore: mark slow pull down
+96.5          1796258855.815  6207  6232 I OpaqStore: mark menu with the sheet up
