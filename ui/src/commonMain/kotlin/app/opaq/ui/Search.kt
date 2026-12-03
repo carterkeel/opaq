@@ -65,7 +65,7 @@ fun searchPeopleLabel(count: Int) = "Search $count ${if (count == 1) "person" el
 
 /**
  * A search bar at the top of a list of people, always there: a magnifying glass and "Search N
- * people" in a pill with a 24 dp gutter each side. Tapping it brings up the keyboard
+ * people" in a pill lined up with the rows below it. Tapping it brings up the keyboard
  * ([onFocus] is told, so the list can make room); a close button fades in while searching, and
  * clears the search and puts the keyboard away.
  */
@@ -82,7 +82,9 @@ fun SearchBar(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
+            // Its right end lines up with the info buttons' circles in the rows below (the icon's
+            // drawing stops 22 dp from the edge); its left with the faces, 24 dp in.
+            .padding(start = 24.dp, end = 22.dp)
             .height(44.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surfaceVariant),
