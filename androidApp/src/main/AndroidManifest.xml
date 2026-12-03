@@ -111,6 +111,27 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Quick controls (QuickControls.kt): the see-through screen long-press shortcuts and the tile
+             run through, and the "Share my location" Quick Settings tile. -->
+        <activity
+            android:name=".QuickActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Opaq.Quick" />
+        <service
+            android:name=".SharingTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_sharing"
+            android:label="Share my location"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+
         <service
             android:name=".LocationService"
             android:exported="false"

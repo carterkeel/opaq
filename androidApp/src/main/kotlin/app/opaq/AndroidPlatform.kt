@@ -153,6 +153,8 @@ class AndroidPlatform(
         iconAliases.filterKeys { it != id }.values.forEach {
             pm.setComponentEnabledSetting(alias(it), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         }
+        // The long-press shortcuts belong to the launcher entry, so they move to the new one.
+        QuickControls.refresh(app, QuickControls.summary(app.engine.state.value))
     }
 
     override fun pickProfilePhoto(onResult: (String?) -> Unit) = photoPicker(onResult)
