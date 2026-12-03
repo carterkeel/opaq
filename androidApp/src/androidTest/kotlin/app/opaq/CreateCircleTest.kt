@@ -348,11 +348,15 @@ class CreateCircleTest {
             logScreen()
             error("Everyone's caption didn't appear within 20 s")
         }
+        // The menu stays open after a pick: close it to see the map.
+        device.pressBack()
         Thread.sleep(3_000)
         shot("everyone")
         zoomMapOut()
         tapDescUntil("Switch circle", expected = "Family")
         waitFor("Family").click()
+        Thread.sleep(600)
+        device.pressBack()
         waitForHome()
         Thread.sleep(3_000)
         assertNotNull("The map crashed switching circles while zoomed out", device.findObject(By.desc("Switch circle")))

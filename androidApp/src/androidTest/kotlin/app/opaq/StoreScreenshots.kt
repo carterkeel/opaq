@@ -467,6 +467,9 @@ class StoreScreenshots {
             Thread.sleep(500)
             val row = device.findObjects(By.text(name)).maxByOrNull { it.visibleBounds.top } ?: error("no $name in the circle menu")
             row.click()
+            // The menu stays open after a pick.
+            Thread.sleep(600)
+            device.pressBack()
         }
         fun dragList(label: String) {
             val sam = waitFor("Sam").visibleBounds

@@ -632,7 +632,8 @@ fun HomeScreen(
                 // Down to the people sheet (or the bottom, sideways), less the button's place. With the
                 // sheet pulled up it goes over it, as far as the sheet's usual place, so it's never squeezed.
                 maxHeight = with(density) { ((if (landscape) fullH - bars.getBottom(density) else maxOf(sheetY, defaultY)) - insetTop).toDp() } - 22.dp,
-                onSelect = { showCircles = false; onSelectCircle(it) },
+                // Stays open after a pick, so the next step (inviting someone to this circle) is right there.
+                onSelect = { onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
                 // The admin and managers invite from here; Everyone (#147) has no invite of its own.
@@ -940,9 +941,9 @@ private fun Banner(visible: Boolean, text: String, action: String?, onAction: ((
  * Your circles, opening out of the circle button at the top of the map (#185): the button itself
  * grows into the list, its name and arrow staying where they are (the arrow turning up) while it
  * widens and lengthens and its corners soften, and the list fades in below. Pick a circle (or
- * Everyone), or join or make one. A long list scrolls within [maxHeight] (down to the people
- * sheet), fading out at the bottom while there's more. Tapping the top, Back or anywhere else
- * closes it, and it shrinks back into the button.
+ * Everyone; it stays open, to invite someone), or join or make one. A long list scrolls within [maxHeight] (down to the people
+ * sheet), fading out at the bottom while there's more. The close button, the top, Back or anywhere
+ * else closes it, and it shrinks back into the button.
  */
 @Composable
 private fun CircleMenu(
@@ -999,9 +1000,16 @@ private fun CircleMenu(
             Column(Modifier.widthIn(min = 280.dp, max = 340.dp)) {
                 // The button it grew from, in the same place: name, and the arrow turning up.
                 Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Close", onClick = onDismiss)) {
-                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(AppIcons.ChevronDown, contentDescription = "Close", modifier = Modifier.graphicsLayer { rotationZ = 180f * grow.value })
+                        Icon(AppIcons.ChevronDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = 180f * grow.value })
+                    }
+                    // A close button in the corner. It fades in with the list.
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.align(Alignment.CenterEnd).graphicsLayer { alpha = ((grow.value - 0.25f) / 0.75f).coerceIn(0f, 1f) },
+                    ) {
+                        Icon(AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 val scroll = rememberScrollState()
