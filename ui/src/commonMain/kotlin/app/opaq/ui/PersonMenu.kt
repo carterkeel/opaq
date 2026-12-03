@@ -342,7 +342,9 @@ internal fun GroupBubble(
                             Row(
                                 Modifier.personPress(enabled = id != me, onClick = { onPerson(id) }, onLongPress = { menuAt = it })
                                     .heightIn(min = GROUP_LIST_ROW_DP.dp)
-                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    // No end padding: the info circle's drawn edge sits 14 dp inside its button,
+                                    // the same as the face's gap on the other side.
+                                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (id != me) personMenu(id, menuAt) { menuAt = null }
