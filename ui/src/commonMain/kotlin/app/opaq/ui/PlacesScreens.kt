@@ -453,16 +453,17 @@ private val FACE_SIZE = 50.dp
 
 /**
  * Everyone a place can be put on, when there are more than fit in the row: each with their ring
- * and how exactly this phone knows where they are, and a search box for a long list.
+ * and how exactly this phone knows where they are, and the same search bar as the people sheet on
+ * the map ([SearchBar]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlacePeopleSheet(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit, onDismiss: () -> Unit) {
     val now = rememberNow()
-    var query by remember { mutableStateOf("") }
-    val shown = remember(starts, query) {
-        val q = query.trim()
-        if (q.isEmpty()) starts else starts.filter { it.info.name.contains(q, ignoreCase = true) || (it.info.pubkey == me && "you".startsWith(q.lowercase())) }
+    val search = remember { PeopleSearch() }
+    val filter = search.filter
+    val shown = remember(starts, filter) {
+        if (filter == null) starts else starts.filter { matchesSearch(it.info.name, it.info.pubkey == me, filter) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth()) {
@@ -471,32 +472,20 @@ private fun PlacePeopleSheet(starts: List<PlaceStart>, me: String, picked: Strin
                 "Blue means their exact location. Green means they share only roughly where they are, so a place can't be put on them. Grey means they haven't shared lately: the place goes where they last were.",
                 Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)),
             )
-            if (starts.size > SEARCH_FROM) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(40) },
-                    label = { Text("Search") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Gutter.fillMaxWidth().padding(bottom = 8.dp),
-                )
-            }
+            SearchBar(starts.size, search, Modifier.padding(bottom = 8.dp))
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown, key = { it.info.pubkey }) { s ->
-                    PlacePersonRow(s, s.info.pubkey == me, s.info.pubkey == picked, now) { onPick(s) }
+                    PlacePersonRow(s, s.info.pubkey == me, s.info.pubkey == picked, now, Modifier.animateItem()) { onPick(s) }
                 }
-                if (shown.isEmpty()) item { Caption("Nobody here is called \"${query.trim()}\".", Gutter.then(Modifier.padding(vertical = 16.dp))) }
+                if (shown.isEmpty()) item(key = "none") { Caption("No one here is called \"${filter.orEmpty()}\".", Gutter.then(Modifier.padding(vertical = 16.dp)).animateItem()) }
             }
         }
     }
 }
 
-/** More people than this get a search box in the list. */
-private const val SEARCH_FROM = 8
-
 /** One person in the list of everyone: face and ring, name, and how exactly their spot is known. */
 @Composable
-private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now: Long, onClick: () -> Unit) {
+private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now: Long, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val loc = s.loc
     val status = when {
         loc == null -> if (s.offline(now)) "Offline · approximate location only" else "Approximate location only"
@@ -505,7 +494,7 @@ private fun PlacePersonRow(s: PlaceStart, isMe: Boolean, selected: Boolean, now:
         else -> "Exact location · ${Format.ago(now - loc.time)}"
     }
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             // Someone sharing only roughly can't be picked; the line under their name says why.
             .then(if (loc != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 64.dp)
