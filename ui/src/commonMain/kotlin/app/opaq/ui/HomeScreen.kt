@@ -186,6 +186,16 @@ fun HomeScreen(
             tween(if (showCircles) 340 else 280, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         )
     }
+    // The buttons the menu covered come back more slowly than the menu leaves: this follows the menu's
+    // growth down from where it was when it started to close, over a longer time.
+    val closeFade = remember { Animatable(0f) }
+    LaunchedEffect(showCircles) {
+        if (!showCircles) {
+            closeFade.snapTo(circleGrow.value)
+            closeFade.animateTo(0f, tween(700, easing = CubicBezierEasing(0.3f, 0f, 0.3f, 1f)))
+        }
+    }
+    val fadeLevel = { if (showCircles) circleGrow.value else maxOf(circleGrow.value, closeFade.value) }
     // Where the circle button is, and the map's box, both on the whole screen, to grow the menu from.
     var circleButton by remember { mutableStateOf(Rect.Zero) }
     // Where the buttons the menu can cover are (on the whole screen), and how tall the open menu is,
@@ -435,7 +445,7 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { toggleBounds = it.boundsInRoot() }
-                        .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, toggleAt) },
+                        .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), toggleAt) },
                 ) {
                 SharingToggle(state.sharing && !allCirclesPaused) {
                     if (state.sharing && allCirclesPaused) {
@@ -456,7 +466,7 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { settingsBounds = it.boundsInRoot() }
-                        .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, settingsAt) },
+                        .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), settingsAt) },
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
@@ -582,7 +592,7 @@ fun HomeScreen(
                     .offset { IntOffset(-(gap + insetRight).roundToInt(), floatY.roundToInt()) }
                     .alpha(floatAlpha)
                     .onGloballyPositioned { locateBounds = it.boundsInRoot() }
-                    .graphicsLayer { alpha = fadeBeforeMenu(circleGrow.value, locateAt) },
+                    .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), locateAt) },
             ) {
                 MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
             }
