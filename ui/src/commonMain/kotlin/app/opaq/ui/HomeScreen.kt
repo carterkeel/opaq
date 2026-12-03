@@ -811,6 +811,9 @@ private fun PeopleList(
 ) {
     val requests = state.joinRequests.filter { it.circleId == circle.id }
     val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
+    // One list per circle: rows animate when someone joins or moves inside a circle, but switching
+    // circles must not slide the old rows into the new ones (it looked like every row left and came back).
+    key(circle.id) {
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
@@ -913,6 +916,7 @@ private fun PeopleList(
             }
         }
         item { Spacer(Modifier.height(96.dp)) }
+    }
     }
 }
 
