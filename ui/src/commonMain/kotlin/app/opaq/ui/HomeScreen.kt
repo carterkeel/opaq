@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,8 +76,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -214,7 +214,6 @@ fun HomeScreen(
     // to pop each one away just before the menu's edge reaches it.
     var toggleBounds by remember { mutableStateOf(Rect.Zero) }
     var settingsBounds by remember { mutableStateOf(Rect.Zero) }
-    var locateBounds by remember { mutableStateOf(Rect.Zero) }
     var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
@@ -418,10 +417,8 @@ fun HomeScreen(
             // nearest button fades first and the farthest last, and they come back in the opposite order.
             val growToToggle = coverGrow(toggleBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
             val growToSettings = coverGrow(settingsBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
-            val growToLocate = coverGrow(locateBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = true)
             val toggleAt by rememberUpdatedState(growToToggle)
             val settingsAt by rememberUpdatedState(growToSettings)
-            val locateAt by rememberUpdatedState(growToLocate)
 
             // Floating controls over the map.
             Row(
@@ -488,6 +485,7 @@ fun HomeScreen(
                 PeopleList(
                     listState = peopleListState,
                     filter = peopleSearch.filter,
+                    searching = peopleSearch.open,
                     state = state,
                     me = me,
                     circle = circle,
@@ -507,8 +505,8 @@ fun HomeScreen(
                     personMenu = personMenu,
                 )
             }
-            // The locate button also checks where you are (#115): the phone takes a fresh GPS fix and
-            // sends it if the shared one was off, and the map follows you there when it arrives.
+            // Tapping yourself in the people list also checks where you are (#115): the phone takes a fresh
+            // GPS fix and sends it if the shared one was off, and the map follows you there when it arrives.
             var followMeUntil by remember { mutableLongStateOf(0L) }
             val myLoc = locs[me]
             LaunchedEffect(myLoc?.lat, myLoc?.lon) {
@@ -522,7 +520,7 @@ fun HomeScreen(
 
             if (landscape) {
                 val gap = with(density) { 16.dp.toPx() }
-                // Recenter, and a button that brings the panel back, in the map's bottom corner.
+                // A button that brings the panel back, in the map's bottom corner.
                 val hiddenFraction = (panelOffset / panelW).coerceIn(0f, 1f)
                 Row(
                     Modifier
@@ -544,9 +542,7 @@ fun HomeScreen(
                                 Text("${circle.members.size}", style = MaterialTheme.typography.titleSmall)
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
-                    MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
                 }
                 Text(
                     MAP_ATTRIBUTION,
@@ -581,7 +577,7 @@ fun HomeScreen(
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
                             SheetHeader(circle, combined = isEveryone, search = peopleSearch, onOpenSearch = { peopleSearch.open = true })
-                            people { pubkey -> if (!flyTo(pubkey)) openProfile(pubkey) }
+                            people { pubkey -> if (pubkey == me) centerOnMe() else if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
                 }
@@ -596,22 +592,9 @@ fun HomeScreen(
                     )
                 }
             } else {
-            // Recenter button and map credits ride just above the sheet, and fade out as it nears the top.
-            val buttonSize = with(density) { 44.dp.toPx() }
+            // The map credits ride just above the sheet, and fade out as it nears the top.
             val gap = with(density) { 16.dp.toPx() }
-            val minY = insetTop + with(density) { 72.dp.toPx() }
-            val floatY = (sheetY - buttonSize - gap).coerceAtLeast(minY)
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(-(gap + insetRight).roundToInt(), floatY.roundToInt()) }
-                    .alpha(floatAlpha)
-                    .onGloballyPositioned { locateBounds = it.boundsInRoot() }
-                    .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), locateAt) },
-            ) {
-                MapButton(AppIcons.MyLocation, "Center on me") { centerOnMe() }
-            }
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
@@ -653,7 +636,10 @@ fun HomeScreen(
                         SheetHeader(circle, combined = isEveryone, search = peopleSearch, onOpenSearch = { peopleSearch.open = true; settle(0f, topGap) })
                     }
                     people { pubkey ->
-                        if (flyTo(pubkey)) {
+                        if (pubkey == me) {
+                            centerOnMe()
+                            if (sheetY < defaultY - 2f) settle(0f, defaultY)
+                        } else if (flyTo(pubkey)) {
                             if (sheetY < defaultY - 2f) settle(0f, defaultY)
                         } else {
                             openProfile(pubkey)
@@ -762,24 +748,56 @@ private fun SheetHeader(
     search: PeopleSearch,
     onOpenSearch: () -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 24.dp, end = 8.dp, bottom = 4.dp), contentAlignment = Alignment.CenterStart) {
-        AnimatedContent(
-            targetState = search.open,
-            transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(120))) },
-            label = "people search",
-        ) { open ->
-            if (open) {
-                SearchField(search)
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Caption(
-                        "${circle.members.size} ${if (circle.members.size == 1) "person" else "people"}" + if (combined) " from all your circles" else "",
-                        Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(AppIcons.Search, contentDescription = "Search people", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                    }
+    // Opening the search grows the box out of the magnifying glass, the way the sharing pill widens
+    // from its icon: a critically damped spring, the text fading in a moment later. Closing shrinks
+    // it back into the glass.
+    val grow by animateFloatAsState(
+        if (search.open) 1f else 0f,
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "searchGrow",
+    )
+    val contentAlpha by animateFloatAsState(
+        if (search.open) 1f else 0f,
+        if (search.open) tween(220, delayMillis = 60) else tween(140),
+        label = "searchContent",
+    )
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 24.dp, end = 8.dp, bottom = 4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (grow < 1f) {
+            Caption(
+                "${circle.members.size} ${if (circle.members.size == 1) "person" else "people"}" + if (combined) " from all your circles" else "",
+                Modifier.padding(end = 56.dp).alpha(1f - grow),
+            )
+        }
+        val full = maxWidth
+        val shut = 48.dp
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = MaterialTheme.colorScheme.surfaceVariant.alpha * grow),
+            // Open, it keeps the same 24 dp gutter on the right as on the left.
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp * grow).width(shut + (full - 16.dp - shut) * grow).height(44.dp),
+        ) {
+            // Laid out at full width and anchored at the start, so the glass travels with the
+            // pill's leading edge and the rest is uncovered as it grows.
+            Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(full - 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(shut, 44.dp)
+                        // No ripple: the box growing out of the glass is the answer to the tap.
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = !search.open,
+                            onClickLabel = "Search people",
+                            onClick = onOpenSearch,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Search, contentDescription = if (search.open) null else "Search people", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                 }
+                if (search.open || grow > 0f) SearchField(search, Modifier.weight(1f).alpha(contentAlpha))
             }
         }
     }
@@ -809,30 +827,33 @@ private fun matchesSearch(name: String, isMe: Boolean, filter: String): Boolean 
 
 /** The search box in the people sheet's header: focused as it opens, with a button to close it. */
 @Composable
-private fun SearchField(search: PeopleSearch) {
+private fun SearchField(search: PeopleSearch, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(end = 8.dp)) {
-        Row(Modifier.padding(start = 14.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(AppIcons.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (search.query.isEmpty()) Text("Search people", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                BasicTextField(
-                    value = search.query,
-                    onValueChange = { search.query = it.take(40) },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search people" },
-                )
-            }
-            IconButton(onClick = { focusManager.clearFocus(); search.close() }) {
-                Icon(AppIcons.Close, contentDescription = "Close search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
+    // The keyboard comes up once the box has grown, so the two don't move at once.
+    LaunchedEffect(search.open) {
+        if (search.open) {
+            delay(220)
+            focus.requestFocus()
+        }
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (search.query.isEmpty()) Text("Search people", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            BasicTextField(
+                value = search.query,
+                onValueChange = { search.query = it.take(40) },
+                enabled = search.open,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search people" },
+            )
+        }
+        IconButton(onClick = { focusManager.clearFocus(); search.close() }, enabled = search.open) {
+            Icon(AppIcons.Close, contentDescription = "Close search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -927,6 +948,8 @@ private fun PeopleList(
     listState: LazyListState,
     /** Only people whose name matches this are listed (see [matchesSearch]); null lists everyone. */
     filter: String?,
+    /** The search box is open: the banners fold away, so the people found aren't pushed under the keyboard. */
+    searching: Boolean = filter != null,
     state: AppState,
     me: String,
     circle: Circle,
@@ -957,11 +980,18 @@ private fun PeopleList(
         if (filter == null) all else all.filter { matchesSearch(avatarFor(state, it.pubkey, me, it.name).name, it.pubkey == me, filter) }
     }
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
-        // While searching, only the people found: banners would push them down under the keyboard.
-        if (filter == null) item(key = "banners") {
+        item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
             // one item, so it would never seem to be at its top.
             Column(Modifier.heightIn(min = 1.dp)) {
+            // While searching, only the people found: banners would push them down under the keyboard.
+            // They fold away and come back like the circle menu's invite row.
+            AnimatedVisibility(
+                !searching,
+                enter = expandVertically(tween(260, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeOut(tween(140)),
+            ) {
+            Column {
                 Banner(visible = state.sharing && !hasLocationPermission, text = "Allow location access so your circle can see you.", action = "Allow", onAction = onRequestLocation)
                 Banner(visible = state.sharing && sharingBlocked != null, text = sharingBlocked ?: "", action = "Turn on", onAction = onFixSharing)
                 val others = circle.members.filter { it.pubkey != me }.joinToString(", ") { avatarFor(state, it.pubkey, me, it.name).name }
@@ -1008,9 +1038,11 @@ private fun PeopleList(
                     Banner(visible = true, text = "Couldn't join ${r.circleName}. ${r.message}", action = "OK") { onDismissRefusal(r.circleId) }
                 }
             }
+            }
+            }
         }
         if (filter != null && shown.isEmpty()) item(key = "no matches") {
-            Caption("No one here is called \"$filter\".", Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp))
+            Caption("No one here is called \"$filter\".", Modifier.animateItem().fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp))
         }
         itemsIndexed(shown, key = { _, m -> m.pubkey }) { index, m ->
             val pop = remember { Animatable(if (intro) 0f else 1f) }
