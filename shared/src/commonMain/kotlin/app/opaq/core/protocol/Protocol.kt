@@ -87,6 +87,7 @@ data class RosterCircle(
     val epoch: Int,
     val admin: String,
     val members: List<Member>,
+    /** No longer sent (everyone can invite now); older versions read it, and send it, so it still decodes. */
     val managers: List<String> = emptyList(),
     /** Circle protocol version (see [CircleCrypto]). */
     val v: Int = 1,
