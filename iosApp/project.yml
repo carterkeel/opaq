@@ -102,6 +102,12 @@ targets:
       - path: OpaqWatch
     info:
       path: OpaqWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Opaq
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        WKCompanionAppBundleIdentifier: me.opaq.app
+        WKApplication: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.opaq.app.watchkitapp

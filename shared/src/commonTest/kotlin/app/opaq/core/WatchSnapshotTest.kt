@@ -23,6 +23,7 @@ class WatchSnapshotTest {
         MemberLocation(lat = lat, lon = lon, accuracy = 8f, activity = activity, battery = 80, time = now - age, precision = precision)
 
     private fun state(vararg locations: Pair<String, MemberLocation>, places: List<Place> = emptyList()) = AppState(
+        identitySecretHex = "00",
         circles = listOf(
             Circle(
                 id = "c1", name = "Family", keyHex = "", epoch = 1, adminPubkey = me,
