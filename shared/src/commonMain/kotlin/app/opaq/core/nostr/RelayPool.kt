@@ -175,6 +175,9 @@ class RelayPool(
         @kotlin.concurrent.Volatile
         private var publishHeldUntil = 0L
 
+        @kotlin.concurrent.Volatile
+        private var connectedAt = 0L
+
         fun mayRequest(id: String): Boolean = (heldSubs.value[id] ?: 0L) <= nowMillis()
 
         fun mayPublish(): Boolean = publishHeldUntil <= nowMillis()
@@ -183,14 +186,15 @@ class RelayPool(
             job = scope.launch {
                 var backoff = 2_000L
                 while (isActive) {
+                    connectedAt = 0L
                     setStatus(RelayStatus.CONNECTING)
                     try {
                         withConnectTimeout(if (proxy != null) TOR_CONNECT_TIMEOUT_MILLIS else CONNECT_TIMEOUT_MILLIS) { connectedNow ->
                             client.webSocket(url) {
                                 connectedNow()
                                 connected = true
+                                connectedAt = nowMillis()
                                 synced.value = emptySet()
-                                backoff = 2_000L
                                 wake.tryReceive()
                                 setStatus(RelayStatus.CONNECTED)
                                 val subs = mutex.withLock { subscriptions }
@@ -212,6 +216,10 @@ class RelayPool(
                     connected = false
                     synced.value = emptySet()
                     setStatus(RelayStatus.DISCONNECTED)
+                    // Only a connection that held for a while earns a fresh start. A relay that accepts
+                    // the socket and drops it again (or answers the handshake with an error) keeps
+                    // backing off, so it can't wake the radio every few seconds all night (#165).
+                    if (connectedAt != 0L && nowMillis() - connectedAt >= STABLE_CONNECTION_MILLIS) backoff = 2_000L
                     // Wait before retrying, unless the network comes back in the meantime.
                     if (withTimeoutOrNull(backoff) { wake.receive() } != null) backoff = 2_000L
                     // A network change still retries at once.
@@ -274,6 +282,9 @@ class RelayPool(
          */
         fun nextBackoff(current: Long, othersConnected: Boolean): Long =
             (current * 2).coerceAtMost(if (othersConnected) MAX_BACKOFF_OTHERS_UP_MILLIS else MAX_BACKOFF_MILLIS)
+
+        /** A connection that lasted this long was healthy: the next retry starts from the short wait again. */
+        const val STABLE_CONNECTION_MILLIS = 2 * 60_000L
 
         /** Long enough for a slow mobile network's DNS, TCP and TLS; a working relay answers in a second or two. */
         const val CONNECT_TIMEOUT_MILLIS = 20_000L
