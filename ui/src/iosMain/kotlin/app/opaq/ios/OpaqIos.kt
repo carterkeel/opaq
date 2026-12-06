@@ -210,6 +210,7 @@ object OpaqIos {
         }
         center.addObserverForName(UIApplicationWillEnterForegroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App opened")
+            location.appOpened()
         }
     }
 

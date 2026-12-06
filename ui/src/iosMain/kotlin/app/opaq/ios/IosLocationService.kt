@@ -73,6 +73,10 @@ import platform.darwin.dispatch_get_main_queue
  * the session did (#165), is being checked on real phones. Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
+ * With Always access a phone that has stayed still for two minutes sleeps (#170): one last update
+ * says since when, location updates stop and iOS suspends Opaq. Viewers show "here for 3 h".
+ * Leaving the geofence, a significant location change or opening the app wakes it.
+ *
  * Two things stand in for Android's significant-motion sensor, so a walk or drive is noticed
  * straight away rather than after 100 m or more of coarse fixes:
  * - Core Motion's activity reading (walking, running, cycling, in a vehicle), worked out on the
@@ -102,6 +106,16 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
      * has moved.
      */
     private var stillSpot: CLLocation? = null
+
+    /**
+     * Asleep while still (#170): after [MotionPolicy.SLEEP_AFTER_SECONDS] without moving, with Always
+     * access, one last update says "here since" and location updates stop, so iOS can suspend Opaq.
+     * The geofence round the spot, significant location changes and opening the app wake it.
+     */
+    private var sleeping = false
+
+    /** Not going back to sleep before this (seconds): a wake-up needs time for fresh fixes to say where the phone is. */
+    private var awakeUntil = 0L
 
     /** When Core Motion started saying "walking", until it has said so for [WALK_CONFIRM_SECONDS]. */
     private var walkingSince: Long? = null
@@ -238,6 +252,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         }
         setAccuracy(high = true)
         startBackgroundSession()
+        sleeping = false
         manager.startUpdatingLocation()
         if (CLLocationManager.significantLocationChangeMonitoringAvailable()) manager.startMonitoringSignificantLocationChanges()
         startActivityUpdates()
@@ -259,16 +274,19 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // No fixes for a while means the phone stopped: report it, don't keep saying "Driving".
                 policy.refresh(now)
                 adjustAccuracy()
+                val goingToSleep = !sleeping && canSleep && now >= awakeUntil && policy.shouldSleep(now)
                 // An update that reached no relay is replaced as soon as one would get through, rather
                 // than at the next interval: the relays never saw the missed one.
-                if (policy.shouldPublish(now) || (missed && engine.canPublishNow())) {
+                if (!sleeping && (goingToSleep || policy.shouldPublish(now) || (missed && engine.canPublishNow()))) {
                     val battery = batteryPercent()
                     val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
-                    policy.snapshot(battery, status, now)?.let { loc ->
+                    policy.snapshot(battery, status, now, resting = goingToSleep)?.let { loc ->
                         policy.markPublished(now)
                         val sent = withContext(Dispatchers.Default) { runCatching { engine.publishLocation(loc) }.getOrDefault(false) }
                         if (!sent && !missed) missedAt = now
                         missed = !sent
+                        // Sleep only once the "here since" update has reached a relay.
+                        if (sent && goingToSleep) sleep()
                     }
                 }
                 // Every 2 s while moving, confirming a walk or just after a missed update (right after a
@@ -282,9 +300,34 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         }
     }
 
+    /** Whether this phone may sleep while still: only with Always access, which lets iOS relaunch it on movement. */
+    private val canSleep: Boolean
+        get() = hasAlways && canRunInBackground && monitor != null && stillSpot != null &&
+            CLLocationManager.significantLocationChangeMonitoringAvailable()
+
+    private fun sleep() {
+        sleeping = true
+        engine.diagnostic("Sleeping while still: waiting for movement")
+        manager.stopUpdatingLocation()
+    }
+
+    /** Back from [sleep]: movement, the app opened, a locate request, or no longer Always access. */
+    private fun wakeUp(why: String) {
+        if (!sleeping) return
+        sleeping = false
+        awakeUntil = nowSeconds() + MotionPolicy.SLEEP_AFTER_SECONDS
+        engine.diagnostic("Awake: $why")
+        manager.startUpdatingLocation()
+        wake.trySend(Unit)
+    }
+
+    /** Opaq came to the screen: a sleeping phone starts collecting fixes again. */
+    fun appOpened() = wakeUp("app opened")
+
     private fun stop() {
         publishJob?.cancel()
         publishJob = null
+        sleeping = false
         highAccuracy = null
         manager.stopUpdatingLocation()
         manager.stopMonitoringSignificantLocationChanges()
@@ -345,6 +388,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
      * background session to match ([wantsSession]), and the still accuracy that goes with it.
      */
     private fun followPermission() {
+        if (!hasAlways) wakeUp("permission changed")
         if (publishJob?.isActive != true || !canRunInBackground || wantsSession == (backgroundSession != null)) return
         if (wantsSession) startBackgroundSession() else stopBackgroundSession()
         if (highAccuracy == false) applyStillAccuracy()
@@ -379,6 +423,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     /** The locate button: GPS now, and the fix goes out at once if the shared one was off. */
     fun refreshNow() {
         if (publishJob?.isActive != true) return
+        wakeUp("update my location")
         policy.requestRefresh(nowSeconds())
         adjustAccuracy()
         wake.trySend(Unit)
@@ -387,6 +432,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     /** Started moving (motion chips, or left the geofence): switch to GPS now and let fixes say how fast. */
     private fun onMovementHint() {
         if (publishJob?.isActive != true) return
+        wakeUp("movement")
         val now = nowSeconds()
         policy.motionHint(now)
         adjustAccuracy()

@@ -374,6 +374,13 @@ data class MemberLocation(
     val status: String? = null,
     /** Set when the sender shares an approximate location; null means exact. */
     val precision: Precision? = null,
+    /**
+     * Set by a phone that has stopped sending updates while it stays still (iOS, #170): when it came
+     * to rest. Viewers show "here for 3 h" instead of treating the silence as the phone going offline
+     * after 45 minutes. A dead phone looks the same, so it shows offline after
+     * [Engine.RESTING_OFFLINE_AFTER_SECONDS] at the latest. Null on every other update.
+     */
+    val restingSince: Long? = null,
 ) {
     companion object {
         /**
