@@ -23,6 +23,6 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>me.opaq.app</string>
+	<string>$(OPAQ_APP_ID)</string>
 </dict>
 </plist>

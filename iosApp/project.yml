@@ -11,6 +11,9 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    # The one place the app id lives: the extension and watch app ids and the watch app's companion
+    # id all follow it. To build with your own team, change this (not the three ids).
+    OPAQ_APP_ID: me.opaq.app
 targets:
   Opaq:
     type: application
@@ -30,7 +33,7 @@ targets:
         com.apple.security.application-groups: [group.me.opaq.app]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: me.opaq.app # as listed on the App Store and Google Play
+        PRODUCT_BUNDLE_IDENTIFIER: $(OPAQ_APP_ID) # me.opaq.app as listed on the App Store and Google Play
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) OPAQ_APP"
         PRODUCT_NAME: Opaq
         # Assets.xcassets/AppIcon: one 1024px PNG, drawn from the Android launcher icon.
@@ -86,7 +89,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: me.opaq.app.controls
+        PRODUCT_BUNDLE_IDENTIFIER: $(OPAQ_APP_ID).controls
         PRODUCT_NAME: OpaqControls
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
@@ -106,11 +109,11 @@ targets:
         CFBundleDisplayName: Opaq
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        WKCompanionAppBundleIdentifier: me.opaq.app
+        WKCompanionAppBundleIdentifier: $(OPAQ_APP_ID)
         WKApplication: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: me.opaq.app.watchkitapp
+        PRODUCT_BUNDLE_IDENTIFIER: $(OPAQ_APP_ID).watchkitapp
         PRODUCT_NAME: Opaq
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon # same artwork as the iPhone app
         GENERATE_INFOPLIST_FILE: NO
