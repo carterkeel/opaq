@@ -207,6 +207,7 @@ object OpaqIos {
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidEnterBackgroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App in the background")
+            location.appBackgrounded()
         }
         center.addObserverForName(UIApplicationWillEnterForegroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App opened")
