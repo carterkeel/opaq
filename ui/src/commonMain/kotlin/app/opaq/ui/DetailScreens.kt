@@ -847,6 +847,14 @@ fun SettingsSectionScreen(
                         }
                     }
                 }
+                if (platform.supportsSleepWhileStill) {
+                    SwitchRow(
+                        "Sleep while still",
+                        if (state.sleepWhileStill) "Saves battery. While your phone rests, others' updates reach it about once an hour, so their history has gaps" else "Off. Opaq keeps running while you're still, which uses more battery",
+                        state.sleepWhileStill,
+                        AppIcons.Battery,
+                    ) { actions.setSleepWhileStill(it) }
+                }
                 platform.sharingHint?.let { hint -> Box(Gutter.padding(top = 8.dp, bottom = 8.dp)) { hint() } }
                 AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     Column {

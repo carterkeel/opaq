@@ -1309,6 +1309,7 @@ class Engine(
             hideInRecents = if (_recovery.value == null) state.value.hideInRecents else decrypted.hideInRecents,
             historyDays = if (_recovery.value == null) state.value.historyDays else decrypted.historyDays,
             keepDiagnostics = if (_recovery.value == null) state.value.keepDiagnostics else decrypted.keepDiagnostics,
+            sleepWhileStill = if (_recovery.value == null) state.value.sleepWhileStill else decrypted.sleepWhileStill,
         )
         val keys = KeyPair(restored.identitySecretHex.hexToBytes())
         val recovering = _recovery.value != null
@@ -1473,6 +1474,10 @@ class Engine(
         diagnostics?.clear()
         lastOutcome = null
         loggedShareStatus.clear()
+    }
+
+    suspend fun setSleepWhileStill(on: Boolean) {
+        update { it.copy(sleepWhileStill = on) }
     }
 
     suspend fun setKeepDiagnostics(on: Boolean) {

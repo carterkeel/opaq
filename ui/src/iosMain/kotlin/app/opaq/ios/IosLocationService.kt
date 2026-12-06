@@ -73,7 +73,7 @@ import platform.darwin.dispatch_get_main_queue
  * the session did (#165), is being checked on real phones. Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
- * With Always access a phone that has stayed still for two minutes sleeps (#170): one last update
+ * With Always access and "Sleep while still" on (off by default), a phone that has stayed still for two minutes sleeps (#170): one last update
  * says since when, location updates stop and iOS suspends Opaq. Viewers show "here for 3 h".
  * Leaving the geofence, a significant location change or opening the app wakes it.
  *
@@ -183,6 +183,10 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 .map { it.sharing && it.circles.isNotEmpty() }
                 .distinctUntilChanged()
                 .collect { update() }
+        }
+        // Turning "Sleep while still" off wakes a sleeping phone at once.
+        scope.launch(Dispatchers.Main) {
+            engine.state.map { it.sleepWhileStill }.distinctUntilChanged().collect { if (!it) wakeUp("sleep while still turned off") }
         }
         // Joined a circle and tapped Start sharing (#148), someone new arrived, or a circle paused or resumed: send our location now instead of at the next
         // interval (up to 5 minutes away while still), as Android's service does.
@@ -303,7 +307,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /** Whether this phone may sleep while still: only with Always access, which lets iOS relaunch it on movement. */
     private val canSleep: Boolean
-        get() = hasAlways && canRunInBackground && monitor != null && stillSpot != null &&
+        get() = engine.state.value.sleepWhileStill && hasAlways && canRunInBackground && monitor != null && stillSpot != null &&
             CLLocationManager.significantLocationChangeMonitoringAvailable()
 
     /** The loop slept on purpose (#170), so the gap before its next tick isn't iOS freezing the app. */

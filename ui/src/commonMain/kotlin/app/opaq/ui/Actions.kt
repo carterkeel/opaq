@@ -62,6 +62,7 @@ class Actions(
     fun deletePlace(id: String, done: () -> Unit) = launchAction(after = done) { engine.deletePlace(id) }
 
     /** Diagnostic logs (#154). */
+    fun setSleepWhileStill(on: Boolean) = launchAction { engine.setSleepWhileStill(on) }
     fun setKeepDiagnostics(on: Boolean) = launchAction { engine.setKeepDiagnostics(on) }
 
     fun clearDiagnostics(done: () -> Unit = {}) = launchAction(after = done) { engine.clearDiagnostics() }

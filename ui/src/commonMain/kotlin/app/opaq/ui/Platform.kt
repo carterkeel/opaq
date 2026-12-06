@@ -65,6 +65,9 @@ interface PlatformBridge {
     val hideInRecentsDetail: String
         get() = "Blank Opaq's screen in the app switcher and screenshots"
 
+    /** Whether this phone can sleep while still to save battery (iPhone, #170). */
+    val supportsSleepWhileStill: Boolean get() = false
+
     /** Whether relays can be routed through Tor here (Android with Orbot). */
     val supportsTor: Boolean get() = false
 
