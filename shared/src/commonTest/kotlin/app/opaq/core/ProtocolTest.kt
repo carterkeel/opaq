@@ -86,6 +86,16 @@ class ProtocolTest {
     }
 
     @Test
+    fun restingUpdateRoundTripsAndOlderOnesStillDecode() {
+        val mom = KeyPair.generate()
+        val key = CircleCrypto.newKey().hexToBytes()
+        val resting = sampleLocation(0).copy(activity = Activity.STILL, speed = 0f, restingSince = now - 7200)
+        val event = CircleCrypto.seal(mom, key, 3, LocationBody(mom.publicHex, now, "cid", 3, resting), now)
+        assertEquals(resting, (CircleCrypto.open(key, 3, event) as LocationBody).loc)
+        assertNull((CircleCrypto.open(key, 3, CircleCrypto.seal(mom, key, 3, LocationBody(mom.publicHex, now, "cid", 3, sampleLocation()), now)) as LocationBody).loc.restingSince)
+    }
+
+    @Test
     fun locationUpdatesAreAllTheSameSize() {
         val mom = KeyPair.generate()
         val key = CircleCrypto.newKey().hexToBytes()
