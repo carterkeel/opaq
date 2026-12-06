@@ -73,7 +73,7 @@ import platform.darwin.dispatch_get_main_queue
  * the session did (#165), is being checked on real phones. Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
- * With Always access a phone that has stayed still for two minutes sleeps (#170): one last update
+ * With Always access and "Sleep while still" on (off by default), a phone that has stayed still for two minutes sleeps (#170): one last update
  * says since when, location updates stop and iOS suspends Opaq. Viewers show "here for 3 h".
  * Leaving the geofence, a significant location change or opening the app wakes it.
  *
@@ -184,6 +184,10 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 .distinctUntilChanged()
                 .collect { update() }
         }
+        // Turning "Sleep while still" off wakes a sleeping phone at once.
+        scope.launch(Dispatchers.Main) {
+            engine.state.map { it.sleepWhileStill }.distinctUntilChanged().collect { if (!it) wakeUp("sleep while still turned off") }
+        }
         // Joined a circle and tapped Start sharing (#148), someone new arrived, or a circle paused or resumed: send our location now instead of at the next
         // interval (up to 5 minutes away while still), as Android's service does.
         scope.launch(Dispatchers.Main) {
@@ -263,8 +267,9 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             while (isActive) {
                 val now = nowSeconds()
                 // The loop wakes at least every 30 s, so a longer gap means iOS froze the app.
-                if (now - lastTick > FROZEN_SECONDS) engine.diagnostic("iOS froze Opaq for ${(now - lastTick + 30) / 60} min")
+                if (!sleptSinceTick && now - lastTick > FROZEN_SECONDS) engine.diagnostic("iOS froze Opaq for ${(now - lastTick + 30) / 60} min")
                 lastTick = now
+                sleptSinceTick = false
                 if (engine.consentDue() && now - lastReminderAt > 24 * 3600) {
                     lastReminderAt = now
                     notifier.sharingReminder()
@@ -302,11 +307,15 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /** Whether this phone may sleep while still: only with Always access, which lets iOS relaunch it on movement. */
     private val canSleep: Boolean
-        get() = hasAlways && canRunInBackground && monitor != null && stillSpot != null &&
+        get() = engine.state.value.sleepWhileStill && hasAlways && canRunInBackground && monitor != null && stillSpot != null &&
             CLLocationManager.significantLocationChangeMonitoringAvailable()
+
+    /** The loop slept on purpose (#170), so the gap before its next tick isn't iOS freezing the app. */
+    private var sleptSinceTick = false
 
     private fun sleep() {
         sleeping = true
+        sleptSinceTick = true
         engine.diagnostic("Sleeping while still: waiting for movement")
         manager.stopUpdatingLocation()
     }
@@ -316,6 +325,8 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (!sleeping) return
         sleeping = false
         awakeUntil = nowSeconds() + MotionPolicy.SLEEP_AFTER_SECONDS
+        // Woken after hours of sleep: the first tick isn't a freeze either.
+        sleptSinceTick = true
         engine.diagnostic("Awake: $why")
         manager.startUpdatingLocation()
         wake.trySend(Unit)
@@ -323,6 +334,17 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
 
     /** Opaq came to the screen: a sleeping phone starts collecting fixes again. */
     fun appOpened() = wakeUp("app opened")
+
+    /**
+     * Opaq left the screen. A phone that was woken just by opening the app and is still where it
+     * was goes back to sleep now, not two minutes into the background, which iOS may not give it: a
+     * log showed it suspended for 11 hours without sending anything after such a wake.
+     */
+    fun appBackgrounded() {
+        if (sleeping || publishJob?.isActive != true) return
+        awakeUntil = 0
+        wake.trySend(Unit)
+    }
 
     private fun stop() {
         publishJob?.cancel()

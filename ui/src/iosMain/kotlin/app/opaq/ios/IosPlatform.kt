@@ -106,6 +106,8 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
     // iOS has no persistent notification: it shows location use at the top of the screen. On
     // iPhones with a Dynamic Island that's a blue pill, which can be swiped away once location
     // access is Always (IosLocationService.wantsSession); Settings → Sharing shows how.
+    override val supportsSleepWhileStill: Boolean get() = true
+
     override val sharingIndicatorText: String
         get() = if (hasDynamicIsland()) "While you're sharing, a blue pill shows at the top of the screen. Settings → Sharing shows how to hide it"
         else "While you're sharing, iOS shows the location arrow at the top of the screen"

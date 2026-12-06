@@ -118,6 +118,11 @@ data class AppState(
     val historyKeyHex: String? = null,
     /** Keep a diagnostic log on this phone (#154). Events only; never sent unless exported. */
     val keepDiagnostics: Boolean = true,
+    /**
+     * iPhone only (#170): sleep while still, for battery. Off by default, because a sleeping phone
+     * records others' locations only about once an hour until it wakes.
+     */
+    val sleepWhileStill: Boolean = false,
     /** Alert areas drawn on this phone's map (#151). Never sent anywhere; included in backups. */
     val places: List<Place> = emptyList(),
     /** Who's inside each place right now, by place id, so a restart doesn't announce them again. */
