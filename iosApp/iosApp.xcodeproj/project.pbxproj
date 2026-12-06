@@ -15,6 +15,7 @@
 		6782F9CC742BB0FB2B005FC2 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E7E3DE455D18D682CAE94E /* ContentView.swift */; };
 		75098201B5C89CB16DAD9585 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5B4CF1BA7A90B684CBC42352 /* PrivacyInfo.xcprivacy */; };
 		9CBE7F79A153562936D20565 /* OpaqShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9E75550297597F280C6D258 /* OpaqShortcuts.swift */; };
+		BF5AB4826F3C12C7118ECCB3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5F6B2464DDEB57B45F3BE2B5 /* Assets.xcassets */; };
 		C52F1ED1EB837CAB4159BA4B /* OpaqWatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 542BA14351C83149042FB5EC /* OpaqWatchBridge.swift */; };
 		DD803553432DDA0FA66F76E7 /* WatchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D079BD76570B890770AA71 /* WatchModel.swift */; };
 		DE88F4B5680EE7A141FBEB7D /* OpaqWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 255A1C056CC1AFEB96490B67 /* OpaqWatchApp.swift */; };
@@ -74,6 +75,7 @@
 		51470B21F0E0E33EFDD67B7D /* Opaq.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Opaq.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		542BA14351C83149042FB5EC /* OpaqWatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpaqWatchBridge.swift; sourceTree = "<group>"; };
 		5B4CF1BA7A90B684CBC42352 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		5F6B2464DDEB57B45F3BE2B5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		680229750B11ECD4784DB8BB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7B43F1072C6E35004EDCE110 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		91D079BD76570B890770AA71 /* WatchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModel.swift; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 		7EDF4B442F78E4AF92279DDA /* OpaqWatch */ = {
 			isa = PBXGroup;
 			children = (
+				5F6B2464DDEB57B45F3BE2B5 /* Assets.xcassets */,
 				38E7E3DE455D18D682CAE94E /* ContentView.swift */,
 				680229750B11ECD4784DB8BB /* Info.plist */,
 				255A1C056CC1AFEB96490B67 /* OpaqWatchApp.swift */,
@@ -184,6 +187,7 @@
 			buildConfigurationList = FA009459BC9EB11DCAA1A916 /* Build configuration list for PBXNativeTarget "OpaqWatch" */;
 			buildPhases = (
 				BC7E76E12F1F5347C17E8CC2 /* Sources */,
+				180151874AFFFD5EF8874797 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -256,6 +260,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		180151874AFFFD5EF8874797 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF5AB4826F3C12C7118ECCB3 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5F96E8BAA727E7E4F8A01FAE /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
