@@ -269,9 +269,13 @@ fun HomeScreen(
             if (!landscape && (sheetY > collapsedY || sheetY < topGap)) sheetY = sheetY.coerceIn(topGap, collapsedY)
             val scope = rememberCoroutineScope()
             var settleJob by remember { mutableStateOf<Job?>(null) }
+            val peopleSearch = remember(circle.id) { PeopleSearch() }
+            val focusManager = LocalFocusManager.current
 
             fun dragBy(dy: Float): Float {
                 settleJob?.cancel()
+                // Pulling the sheet down (or sliding it away) puts the keyboard away.
+                if (dy > 0f && peopleSearch.focused) focusManager.clearFocus()
                 val next = (sheetY + dy).coerceIn(topGap, collapsedY)
                 val used = next - sheetY
                 sheetY = next
@@ -284,6 +288,7 @@ fun HomeScreen(
                     velocity > 1200f -> anchors.filter { it > sheetY + 1f }.minOrNull() ?: collapsedY
                     else -> anchors.minBy { abs(it - sheetY) }
                 }
+                if (goal > topGap + 1f && peopleSearch.focused) focusManager.clearFocus()
                 settleJob = scope.launch {
                     animate(sheetY, goal, velocity, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)) { v, _ ->
                         sheetY = v
@@ -302,6 +307,7 @@ fun HomeScreen(
             val toEnd = if (rtl) -1f else 1f
             fun slidePanel(hide: Boolean, velocity: Float = 0f) {
                 settleJob?.cancel()
+                if (hide && peopleSearch.focused) focusManager.clearFocus()
                 actions.setPeoplePanelHidden(hide)
                 settleJob = scope.launch {
                     animate(panelOffset, if (hide) panelW else 0f, velocity, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)) { v, _ ->
@@ -311,6 +317,7 @@ fun HomeScreen(
             }
             val panelDrag = rememberDraggableState { dx ->
                 settleJob?.cancel()
+                if (dx * toEnd > 0f && peopleSearch.focused) focusManager.clearFocus()
                 panelOffset = (panelOffset + dx * toEnd).coerceIn(0f, panelW)
             }
             fun panelDragStopped(velocity: Float) {
@@ -468,8 +475,6 @@ fun HomeScreen(
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
-            val peopleSearch = remember(circle.id) { PeopleSearch() }
-            val focusManager = LocalFocusManager.current
             val people: @Composable (onPerson: (String) -> Unit) -> Unit = { onPerson ->
                 PeopleList(
                     listState = peopleListState,
