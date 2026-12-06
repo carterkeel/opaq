@@ -15,7 +15,7 @@ These are product decisions, not style preferences. Don't weaken them without th
 - **Relays must learn as little as possible.**
   - Location events are padded to one fixed size (`Envelopes.LOCATION_SIZE`, `Engine.MAX_LOCATION_CONTENT`).
   - They're signed with a per-hour publisher key and use per-hour `d` tags derived from the circle key.
-  - Updates go out at only two steady rates (~10 s moving, ~300 s still, ±15% jitter), plus one extra update when movement starts or stops, one when sharing with a circle starts, and one when "update my location" (tapping yourself in the people list, or the shortcut or control) finds the shared position was more than 25 m off. There is no way to ask someone else's phone for an update: that was removed.
+  - Updates go out at only two steady rates (~10 s moving, ~300 s still, ±15% jitter), plus one extra update when movement starts or stops, one when sharing with a circle starts, and one when "update my location" (tapping yourself in the people list, or the shortcut or control) finds the shared position was more than 25 m off. There is no way to ask someone else's phone for an update: that was removed. One exception to the still rate: an iPhone with Always access that has been still for 2 minutes sends one last update marked `restingSince` and then sends nothing until it moves or the app is opened (#170), so iOS can suspend Opaq.
   - Activity, speed, battery, names and photos travel only inside the encryption.
 - **Never log locations, keys or message contents.** `Log.d("Opaq", …)` is for relay status only.
 - **Keys stay on the device.** State is encrypted with an Android Keystore key and excluded from backups (`data_extraction_rules.xml`, `allowBackup=false`).
@@ -198,7 +198,7 @@ The iOS platform layer lives in `ui/src/iosMain/.../ios/` (Keychain state store,
 
 **Legal pages** (#159). opaq.me/privacy and opaq.me/terms (`PRIVACY_URL`, `TERMS_URL`), opened from Settings with `PlatformBridge.openUrl`, as is the website's report form (`REPORT_URL`). The app never contacts Web3Forms itself.
 
-**Offline.** No update for 45 min (`Engine.OFFLINE_AFTER_SECONDS`) shows the person as offline. The app can't tell a dead phone from no signal, by design.
+**Offline.** No update for 45 min (`Engine.OFFLINE_AFTER_SECONDS`) shows the person as offline. The app can't tell a dead phone from no signal, by design. A phone whose last update says `restingSince` (an iPhone asleep while still, #170) shows "Still · here for 3 h" instead, and goes offline only after 24 h (`RESTING_OFFLINE_AFTER_SECONDS`). iOS sleep: `IosLocationService.sleep`/`wakeUp`, `MotionPolicy.shouldSleep`; it wakes on leaving the geofence, a significant location change, opening the app or "update my location".
 
 **Status rings and battery.** Every face in the people list, the group list and on the map has a ring (`Format.ring`, `ringColor`): accent blue for an exact location, green for neighbourhood or city, grey when offline, paused or without a location. Your own follows the circle's setting. Battery is a `BatteryBadge` beside the status, filled to its level (white on dark screens, mid grey on light ones, red at 20% or below) with the drained part a quieter grey and the number always dark (`StatusLine`, `Format.battery`); `Format.status` leaves it out of the text.
 
