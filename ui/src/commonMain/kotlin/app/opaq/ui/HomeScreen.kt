@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -216,6 +217,8 @@ fun HomeScreen(
     var toggleBounds by remember { mutableStateOf(Rect.Zero) }
     var settingsBounds by remember { mutableStateOf(Rect.Zero) }
     var barBounds by remember { mutableStateOf(Rect.Zero) }
+    // How tall the open circle menu is, so it can push the people sheet down out of its way.
+    var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
     val platform = LocalPlatform.current
@@ -604,6 +607,19 @@ fun HomeScreen(
                 }
             } else {
             // The map credits ride just above the sheet, centred between the side insets, and fade out as it nears the top.
+            // While the circle menu is out, the people sheet is pushed down to just below the menu's
+            // bottom edge (as drawn, so it moves with the menu, frame by frame, on the same curve) when
+            // the menu would otherwise cover its top rows; closing, it rises back with the menu. Only
+            // what's drawn moves: sheetY, the sheet's own place, stays put.
+            val menuGap = with(density) { 12.dp.toPx() }
+            val shownSheetY = {
+                val b = circleButton
+                val g = circleGrow.value.coerceIn(0f, 1f)
+                if (b == Rect.Zero || menuHeightPx <= 0 || g <= 0f) sheetY else {
+                    val menuBottom = b.top - mapOrigin.y + b.height + g * (menuHeightPx - b.height).coerceAtLeast(0f)
+                    maxOf(sheetY, menuBottom + menuGap)
+                }
+            }
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
             Text(
                 MAP_ATTRIBUTION,
@@ -612,7 +628,7 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (sheetY - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
                     .padding(horizontal = 16.dp)
                     .alpha(floatAlpha),
             )
@@ -624,7 +640,7 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier
-                    .offset { IntOffset(0, sheetY.roundToInt()) }
+                    .offset { IntOffset(0, shownSheetY().roundToInt()) }
                     .fillMaxWidth()
                     .height(with(density) { (fullH - topGap).toDp() }),
             ) {
@@ -687,6 +703,7 @@ fun HomeScreen(
                 // Down to the people sheet (or the bottom, sideways), less the button's place. With the
                 // sheet pulled up it goes over it, as far as the sheet's usual place, so it's never squeezed.
                 width = with(density) { menuWidthPx.toDp() },
+                onHeight = { menuHeightPx = it },
                 maxHeight = with(density) { ((if (landscape) fullH - bars.getBottom(density) else maxOf(sheetY, defaultY)) - insetTop).toDp() } - 22.dp,
                 // Stays open after a pick, so the next step (inviting someone to this circle) is right there.
                 onSelect = { onSelectCircle(it) },
@@ -1040,6 +1057,7 @@ private fun CircleMenu(
     name: String,
     selected: String?,
     width: Dp,
+    onHeight: (Int) -> Unit,
     maxHeight: Dp,
     onSelect: (String) -> Unit,
     onNew: () -> Unit,
@@ -1084,7 +1102,7 @@ private fun CircleMenu(
                 }
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            Column(Modifier.width(width)) {
+            Column(Modifier.width(width).onSizeChanged { onHeight(it.height) }) {
                 // The button it grew from, in the same place: name, and the arrow turning up.
                 Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Close", onClick = onDismiss)) {
                     Row(Modifier.height(MAP_BUTTON_SIZE).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
