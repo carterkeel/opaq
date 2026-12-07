@@ -587,7 +587,7 @@ fun HomeScreen(
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(4.dp).height(36.dp)) {}
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                            SearchBar(circle.members.size, peopleSearch, Modifier.padding(top = 4.dp, bottom = 8.dp))
+                            SearchBar(circle.members.size, peopleSearch, Modifier.padding(top = 4.dp, bottom = SEARCH_GAP))
                             people { pubkey -> if (pubkey == me) centerOnMe() else if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
@@ -660,7 +660,7 @@ fun HomeScreen(
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(36.dp).height(4.dp)) {}
                         }
                         // Searching opens the sheet all the way, so the results sit above the keyboard.
-                        SearchBar(circle.members.size, peopleSearch, Modifier.padding(bottom = 8.dp), onFocus = { settle(0f, topGap) })
+                        SearchBar(circle.members.size, peopleSearch, Modifier.padding(bottom = SEARCH_GAP), onFocus = { settle(0f, topGap) })
                     }
                     people { pubkey ->
                         if (pubkey == me) {
@@ -1227,8 +1227,11 @@ private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuW
 /** How far closed the circle menu is (its growth) when the buttons it pushed away start to come back. */
 private const val SLIDE_BACK_AT = 0.3f
 
-/** How tall the soft fade is where the people list scrolls under the search bar. */
-private val LIST_TOP_FADE = 24.dp
+/** The gap between the search bar and the people list below it. */
+private val SEARCH_GAP = 8.dp
+
+/** How tall the soft fade is where the people list scrolls under the search bar: just the gap, no further. */
+private val LIST_TOP_FADE = SEARCH_GAP
 
 /** Lets nothing inside be tapped or read out: for buttons slid off the screen. */
 private fun Modifier.untouchable(): Modifier = this
