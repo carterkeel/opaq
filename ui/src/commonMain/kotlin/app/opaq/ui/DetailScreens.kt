@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import app.opaq.core.model.Precision
 import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.AppState
+import app.opaq.core.model.Circle
 import app.opaq.core.model.Invite
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_LIGHT
@@ -232,7 +233,6 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val now = rememberNow()
     val isMe = pubkey == me
     val amAdmin = circle.adminPubkey == me
-    val isManager = pubkey in circle.managers
     val info = avatarFor(state, pubkey, me, member.name)
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
@@ -286,10 +286,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
             AppIcons.History,
             onClick = onHistory,
         )
-        when {
-            pubkey == circle.adminPubkey -> SettingsRow("Admin of ${circle.name}", "Can invite, approve and remove people", AppIcons.Star)
-            isManager -> SettingsRow("Manager in ${circle.name}", "Can invite and approve people", AppIcons.Person)
-        }
+        if (pubkey == circle.adminPubkey) SettingsRow("Admin of ${circle.name}", "Can remove people and rename the circle", AppIcons.Star)
         val waiting = circle.pendingAcks.firstOrNull { it.pubkey == pubkey && now - it.firstSentAt > 600 }
         if (waiting != null) {
             SettingsRow(
@@ -327,12 +324,6 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
         if (!isMe && amAdmin) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
             SectionHeader("Admin")
-            SettingsRow(
-                if (isManager) "Remove as manager" else "Make a manager",
-                if (isManager) "They'll no longer be able to invite people" else "They can invite and approve people",
-                if (isManager) AppIcons.PersonRemove else AppIcons.PersonAdd,
-                onClick = { gate.require { actions.setManager(circleId, pubkey, !isManager) } },
-            )
             SettingsRow("Make admin", "Hand over ${circle.name}. You'll become a regular member.", AppIcons.Star, onClick = { confirmAdmin = true })
             SettingsRow("Remove from ${circle.name}", icon = AppIcons.Delete, titleColor = MaterialTheme.colorScheme.error, onClick = { confirmRemove = true })
         }
@@ -357,7 +348,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     if (confirmAdmin) {
         ConfirmSheet(
             title = "Make ${info.name} the admin?",
-            text = "They'll control ${circle.name}: inviting, removing people and choosing managers. You can't undo this yourself.",
+            text = "They'll control ${circle.name}: removing people, renaming it and deleting it. You can't undo this yourself.",
             confirm = "Make admin",
             onConfirm = { confirmAdmin = false; gate.require { actions.transferAdmin(circleId, pubkey) } },
             onDismiss = { confirmAdmin = false },
@@ -466,8 +457,11 @@ fun AvatarColorGrid(name: String, me: String, selected: Int, photoSet: Boolean, 
 }
 
 // -------------------------------------------------------------------------------------------------
-// Invite: QR code and link (only for the admin and managers)
+// Invite: QR code and link (anyone in the circle)
 // -------------------------------------------------------------------------------------------------
+
+/** Anyone in a circle can invite people to it (the same rule as `Engine.canInvite`). */
+internal fun canInvite(circle: Circle, me: String): Boolean = !circle.stale && circle.members.any { it.pubkey == me }
 
 @Composable
 fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, onBack: () -> Unit) {
@@ -480,7 +474,7 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
     val hours = if (longer) 24 else 1
 
     ScreenScaffold("Invite to ${circle?.name ?: "circle"}", onBack) {
-        if (circle != null && (circle.adminPubkey == me || me in circle.managers)) {
+        if (circle != null && canInvite(circle, me)) {
             AnimatedContent(
                 targetState = link,
                 transitionSpec = { (fadeIn() + slideInVertically { it / 6 }).togetherWith(fadeOut()) },
@@ -570,9 +564,8 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                 }
             }
         } else if (circle != null) {
-            val admin = circle.members.firstOrNull { it.pubkey == circle.adminPubkey }
             InfoCard(Gutter) {
-                Text("Only ${admin?.let { avatarFor(state, it.pubkey, me, it.name).name } ?: "the circle admin"} and managers can invite people to ${circle.name}.")
+                Text("You can't invite people to ${circle.name} until your phone has the circle's new key. It arrives when the admin's phone is next online.")
             }
         }
     }
@@ -861,7 +854,6 @@ fun SettingsSectionScreen(
                 state.circles.forEach { c ->
                     val role = when {
                         c.adminPubkey == me -> " · you're the admin"
-                        me in c.managers -> " · you're a manager"
                         else -> ""
                     }
                     SettingsRow(c.name, "${c.members.size} ${if (c.members.size == 1) "person" else "people"} · key #${c.epoch}$role", AppIcons.Circles, onClick = { onCircle(c.id) }) {

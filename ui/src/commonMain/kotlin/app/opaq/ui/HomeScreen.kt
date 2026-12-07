@@ -673,8 +673,8 @@ fun HomeScreen(
                 onSelect = { onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
-                // The admin and managers invite from here; Everyone (#147) has no invite of its own.
-                onInvite = if (!isEveryone && (circle.adminPubkey == me || me in circle.managers)) {
+                // Anyone in the circle invites from here; Everyone (#147) has no invite of its own.
+                onInvite = if (!isEveryone && canInvite(circle, me)) {
                     { showCircles = false; onAdd(circle.id) }
                 } else {
                     null
@@ -960,11 +960,7 @@ private fun PeopleList(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        val role = when (m.pubkey) {
-                            circle.adminPubkey -> "Admin"
-                            in circle.managers -> "Manager"
-                            else -> null
-                        }
+                        val role = if (m.pubkey == circle.adminPubkey) "Admin" else null
                         if (role != null) {
                             Spacer(Modifier.width(8.dp))
                             Caption(role)
