@@ -587,16 +587,17 @@ fun HomeScreen(
                     )
                 }
             } else {
-            // The map credits ride just above the sheet, and fade out as it nears the top.
-            val gap = with(density) { 16.dp.toPx() }
+            // The map credits ride just above the sheet, centred between the side insets, and fade out as it nears the top.
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
+                textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset { IntOffset((gap + insetLeft).roundToInt(), (sheetY - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .align(Alignment.TopCenter)
+                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (sheetY - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .padding(horizontal = 16.dp)
                     .alpha(floatAlpha),
             )
 
