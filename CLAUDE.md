@@ -35,6 +35,7 @@ shared/      Kotlin Multiplatform core. No UI. Android + iOS targets.
   core/History.kt           On-device location history: encrypted per-person/day files, thinning,
                             pruning, and grouping into segments (still/walking/driving/paused).
   core/Diagnostics.kt       The on-device diagnostic log (#154): encrypted day files beside the history, sanitiser.
+  core/Photos.kt            Checks on a received profile photo before it reaches the image decoder (format, pixel size).
   core/model/Models.kt      AppState (everything persisted) and data classes.
   core/protocol/Protocol.kt Message bodies, sealed DMs, circle crypto (tags, publisher keys),
                             profiles, device codes, invite links.
@@ -137,7 +138,7 @@ The iOS platform layer lives in `ui/src/iosMain/.../ios/` (Keychain state store,
 - Each update carries up to 6 recent points for path replay. The oldest points are dropped if needed to keep the fixed size.
 - Receivers drop an update with coordinates off the Earth, an accuracy outside 0–50 km or more than 6 points, and leave out an impossible speed, heading or battery and any status but "paused" or "low battery" (`plausibleLocation`, #209, #210). Received locations are written to storage at most every 5 s (`Engine.updateLocations`, #211).
 
-**Profiles** (kind 30078). `ProfileBody` holds the name, avatar colour index and an optional photo (base64 JPEG, at most `CircleCrypto.MAX_PHOTO_CHARS`; receivers drop anything that isn't a JPEG, #212). Every name, from a profile, a join request, a roster or the user, loses control and invisible formatting characters (`cleanName`, #208). It uses one tag and one publisher key per circle epoch, and is republished when the profile changes, when circle membership changes, and daily.
+**Profiles** (kind 30078). `ProfileBody` holds the name, avatar colour index and an optional photo (base64 JPEG, at most `CircleCrypto.MAX_PHOTO_CHARS`; receivers drop anything but a sequential JPEG at most `Photos.MAX_SIDE` (640 px) on each side, checking every image inside it too, such as an Ultra HDR gain map, since a small file can claim a huge picture and decoders set aside memory for all of it; `isJpeg` in `Photos.kt`, #212; saved photos, and the one in a backup being restored, are checked again when they're loaded, `withoutBadPhotos`). Every name, from a profile, a join request, a roster or the user, loses control and invisible formatting characters (`cleanName`, #208). It uses one tag and one publisher key per circle epoch, and is republished when the profile changes, when circle membership changes, and daily.
 
 **Backups.** `Backups` (in `protocol/Backup.kt`) exports identity, profile, settings and circles as a text file (`opaq-backup-v2`; files headed `quietmap-backup-v2` from before the rename still restore): Argon2id (64 MiB, 3 passes, one lane, 16-byte salt) turns the passphrase into a key for NIP-44. v1 files (PBKDF2-HMAC-SHA256, 600k iterations) still restore. Restoring replaces the identity and starts with sharing paused. Others' locations and photos aren't included; they come back from relays.
 
