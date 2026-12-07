@@ -12,6 +12,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -431,13 +432,14 @@ class CreateCircleTest {
         // Place alerts (#151): add one where the map is, see it listed, then delete it.
         waitFor("Place alerts").click()
         waitFor("Add a place").click()
-        // Once this phone has shared a location, a row of people (you first) moves the place to them.
-        val placeHint = find(By.text(Pattern.compile("Tap someone to go to them.*|Move the map and tap where.*")), 20_000)
-            ?: run { logScreen(); error("The new place hint didn't appear") }
-        if (placeHint.text.startsWith("Tap someone")) {
+        // Once this phone has shared a location, "Move to someone" on the map lists everyone (you
+        // first), and picking one moves the place to them.
+        find(By.clazz("android.widget.EditText"), 20_000) ?: run { logScreen(); error("The new place screen didn't open") }
+        find(By.text("Move to someone"), 5_000)?.let { move ->
+            move.click()
+            waitFor("Put it where someone is")
             waitFor("You").click()
-            find(By.text(Pattern.compile("Where you (are now|were).*")), 10_000)
-                ?: run { logScreen(); error("Tapping You didn't move the place to you") }
+            device.wait(Until.gone(By.text("Put it where someone is")), 10_000)
         }
         val placeName = find(By.clazz("android.widget.EditText"), 10_000) ?: error("no place name field")
         placeName.click()

@@ -80,9 +80,13 @@ import androidx.compose.ui.unit.sp
 // Screen chrome
 // -------------------------------------------------------------------------------------------------
 
-/** A plain top bar: back arrow, title, optional actions. No divider, like Signal. */
+/**
+ * A plain top bar: back arrow, title, optional actions. No divider, like Signal. [onInfo] puts an
+ * info button just after the title, for a screen whose explanation lives in an [InfoSheet] rather
+ * than in text on the screen.
+ */
 @Composable
-fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun TopBar(title: String, onBack: (() -> Unit)? = null, onInfo: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -91,7 +95,14 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.width(4.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (onInfo != null) {
+                IconButton(onClick = onInfo) {
+                    Icon(AppIcons.Info, contentDescription = "About $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         actions()
     }
 }
@@ -101,11 +112,12 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
 fun ScreenScaffold(
     title: String,
     onBack: () -> Unit,
+    onInfo: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(title, onBack, actions)
+        TopBar(title, onBack, onInfo, actions)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             content = content,
