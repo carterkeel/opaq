@@ -75,7 +75,19 @@ fun searchPeopleLabel(count: Int) = "Search $count ${if (count == 1) "person" el
 private val SEARCH_BAR_HEIGHT = 44.dp
 
 /** The bar's corner radius. */
-private val SEARCH_BAR_RADIUS = SEARCH_BAR_HEIGHT / 2
+val SEARCH_BAR_RADIUS = SEARCH_BAR_HEIGHT / 2
+
+/**
+ * The gap between the search bar and the people sheet's edges, the same at the top and the sides.
+ * The faces in the list start, and the info buttons' circles end, this far in too.
+ */
+val PEOPLE_GUTTER = 24.dp
+
+/**
+ * The people sheet's corner radius: concentric with the search bar's ends, which sit [PEOPLE_GUTTER]
+ * inside it (sheet radius = bar radius + gap).
+ */
+val PEOPLE_SHEET_RADIUS = SEARCH_BAR_RADIUS + PEOPLE_GUTTER
 
 /**
  * How far the close button's pressed circle sits in from the bar's edge, the same all round, so the
@@ -108,8 +120,8 @@ fun SearchBar(
     Row(
         modifier
             .fillMaxWidth()
-            // 24 dp in on both sides, lined up with the faces and the info buttons' circles below.
-            .padding(horizontal = 24.dp)
+            // In from both sides by the gutter, lined up with the faces and the info buttons' circles below.
+            .padding(horizontal = PEOPLE_GUTTER)
             .height(SEARCH_BAR_HEIGHT)
             .clip(RoundedCornerShape(SEARCH_BAR_RADIUS))
             .background(MaterialTheme.colorScheme.surfaceVariant),

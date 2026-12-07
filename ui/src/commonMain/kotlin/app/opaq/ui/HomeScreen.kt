@@ -260,7 +260,7 @@ fun HomeScreen(
             val insetRight = bars.getRight(density, layoutDirection).toFloat()
             // Sheet top positions (y from the top of the screen): handle only, a third of the screen, full.
             val topGap = insetTop + with(density) { 76.dp.toPx() }
-            val collapsedY = fullH - insetBottom - with(density) { 92.dp.toPx() }
+            val collapsedY = fullH - insetBottom - with(density) { 96.dp.toPx() }
             val defaultY = fullH * (2f / 3f)
             val anchors = remember(fullH, topGap, collapsedY) { listOf(topGap, defaultY, collapsedY) }
             val landscape = usesSidePanel(maxWidth, maxHeight)
@@ -601,7 +601,8 @@ fun HomeScreen(
 
             // The people sheet.
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                // Concentric with the search bar: its ends sit PEOPLE_GUTTER in from the top and sides.
+                shape = RoundedCornerShape(topStart = PEOPLE_SHEET_RADIUS, topEnd = PEOPLE_SHEET_RADIUS),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier
@@ -623,7 +624,8 @@ fun HomeScreen(
                                 settle(0f, if (abs(sheetY - defaultY) < 2f) topGap else defaultY)
                             },
                     ) {
-                        Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+                        // The handle sits in the gap above the search bar, which is as tall as the gap at its sides.
+                        Box(Modifier.fillMaxWidth().height(PEOPLE_GUTTER), contentAlignment = Alignment.Center) {
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(36.dp).height(4.dp)) {}
                         }
                         // Searching opens the sheet all the way, so the results sit above the keyboard.
@@ -940,8 +942,11 @@ private fun PeopleList(
                     }
                     .fillMaxWidth()
                     .personPress(enabled = m.pubkey != me, onClick = { onPerson(m.pubkey) }, onLongPress = { menuAt = it })
-                    // The info button's circle ends 24 dp from the edge, like the face starts.
-                    .padding(start = 24.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    // The face starts PEOPLE_GUTTER in, like the search bar. The info button is 48 dp with its
+                    // 24 dp icon centred, and the icon's circle (stroke included) is 20 dp across, so its edge is
+                    // 12 + 2 dp in from the button's: ending the row 14 dp short of the gutter puts it on the
+                    // bar's edge too.
+                    .padding(start = PEOPLE_GUTTER, end = PEOPLE_GUTTER - 14.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (m.pubkey != me) personMenu(m.pubkey, menuAt) { menuAt = null }
