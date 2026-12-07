@@ -884,6 +884,7 @@ private fun PeopleList(
     val shown = circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }.let { all ->
         if (filter == null) all else all.filter { matchesSearch(avatarFor(state, it.pubkey, me, it.name).name, it.pubkey == me, filter) }
     }
+    Box(Modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
@@ -1017,6 +1018,22 @@ private fun PeopleList(
             }
         }
         item { Spacer(Modifier.height(96.dp)) }
+    }
+    // Rows scrolling up under the search bar fade out there rather than being cut off by a hard
+    // edge, like the fades at the screen's bottom and the circle menu's. It grows in over the
+    // first few pixels of scrolling, read while drawing, so scrolling stays just a redraw.
+    val listGround = MaterialTheme.colorScheme.surface
+    Box(
+        Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(LIST_TOP_FADE)
+            .graphicsLayer {
+                alpha = if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / LIST_TOP_FADE.toPx()).coerceIn(0f, 1f)
+            }
+            .background(Brush.verticalGradient(listOf(listGround, listGround.copy(alpha = 0.85f), listGround.copy(alpha = 0f)))),
+    )
     }
     }
 }
@@ -1209,6 +1226,9 @@ private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuW
 
 /** How far closed the circle menu is (its growth) when the buttons it pushed away start to come back. */
 private const val SLIDE_BACK_AT = 0.3f
+
+/** How tall the soft fade is where the people list scrolls under the search bar. */
+private val LIST_TOP_FADE = 24.dp
 
 /** Lets nothing inside be tapped or read out: for buttons slid off the screen. */
 private fun Modifier.untouchable(): Modifier = this
