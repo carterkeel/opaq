@@ -18,7 +18,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
-import java.util.regex.Pattern
 
 /**
  * Smoke test of the first-run path, driven through the real screen like a person would (UI
