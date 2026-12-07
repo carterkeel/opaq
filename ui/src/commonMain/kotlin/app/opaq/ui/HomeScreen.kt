@@ -136,6 +136,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 
 @Composable
 fun rememberNow(): Long {
@@ -189,18 +191,22 @@ fun HomeScreen(
             tween(if (showCircles) 340 else 280, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         )
     }
-    // The buttons the menu pushed away come back more slowly than the menu leaves, easing in and out:
-    // this follows the menu's growth down from where they were when it started to close, so they
-    // mostly slide back after it has shrunk into its button. Reopening part way just holds them until
-    // the menu catches up, so they never jump.
+    // The buttons the menu pushed away come back once it has nearly shrunk into its button: together,
+    // quickly, on a springy curve that carries them a little past their place before they settle
+    // (slideBack dips below 0). Until then they wait where they are; the menu's own edge still keeps
+    // them clear of it (slideAway). Reopening during the bounce springs them home from where they are
+    // while the menu catches up, so they never jump.
     val slideBack = remember { Animatable(0f) }
     LaunchedEffect(showCircles) {
         if (!showCircles) {
             slideBack.snapTo(maxOf(circleGrow.value, slideBack.value))
-            slideBack.animateTo(0f, tween(700, easing = CubicBezierEasing(0.3f, 0f, 0.3f, 1f)))
+            snapshotFlow { circleGrow.value }.first { it <= SLIDE_BACK_AT }
+            slideBack.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 600f))
+        } else if (slideBack.value < 0f) {
+            slideBack.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 600f))
         }
     }
-    val slideLevel = { maxOf(circleGrow.value, slideBack.value) }
+    val slideLevel = { if (showCircles) maxOf(circleGrow.value, slideBack.value) else slideBack.value }
     // Off the screen (even partly), the buttons can't be tapped and screen readers skip them.
     val buttonsAway by remember { derivedStateOf { slideLevel() > 0f } }
     // Where the circle button is, and the map's box, both on the whole screen, to grow the menu from.
@@ -459,7 +465,7 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { toggleBounds = it.boundsInRoot() }
-                        .graphicsLayer { translationX = slideAway(slideLevel(), toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
+                        .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
                         .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) {
                 SharingToggle(state.sharing && !allCirclesPaused) {
@@ -481,7 +487,7 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { settingsBounds = it.boundsInRoot() }
-                        .graphicsLayer { translationX = slideAway(slideLevel(), settingsBounds, circleButton, menuW, barBounds, slideGap, rtl) }
+                        .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, settingsBounds, circleButton, menuW, barBounds, slideGap, rtl) }
                         .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
@@ -1167,23 +1173,28 @@ private fun CircleMenu(
 
 /**
  * How far (in px, signed: right, or left in RTL) to move [target], a button in the map's top bar, while
- * the circle menu growing out of [from] is [level] open. It moves in proportion to the menu, from its
- * place to just past the [bar]'s far edge (plus [gap], for the shadow), so both start, ease and stop
- * together; and it always stays [gap] ahead of the menu's edge (as drawn by [Reveal]), so the menu
- * never covers it on its way out, whatever the screen's width.
+ * it is [level] of the way out and the circle menu growing out of [from] is [grow] open. It moves in
+ * proportion to [level], from its place to just past the [bar]'s far edge (plus [gap], for the
+ * shadow); opening, [level] is the menu's own growth, so both start, ease and stop together. A
+ * [level] below 0 is the bounce on the way back: that much past its place, the other way. Whatever
+ * [level] is, it stays [gap] ahead of the menu's edge (as drawn by [Reveal]), so the menu never
+ * covers it, whatever the screen's width.
  */
-private fun slideAway(level: Float, target: Rect, from: Rect, menuWidth: Float, bar: Rect, gap: Float, rtl: Boolean): Float {
-    if (level <= 0f || target == Rect.Zero || bar == Rect.Zero) return 0f
-    val g = level.coerceIn(0f, 1f)
+private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuWidth: Float, bar: Rect, gap: Float, rtl: Boolean): Float {
+    if (target == Rect.Zero || bar == Rect.Zero) return 0f
     // Measured from the button's near side to the bar's far side, mirrored in RTL.
-    val distance = (if (rtl) target.right - bar.left else bar.right - target.left) + gap
-    val ahead = if (from == Rect.Zero) 0f else {
+    val distance = (if (rtl) target.right - bar.left else bar.right - target.left).coerceAtLeast(0f) + gap
+    val g = grow.coerceIn(0f, 1f)
+    val ahead = if (from == Rect.Zero || g <= 0f) 0f else {
         val edge = from.width + g * (menuWidth - from.width).coerceAtLeast(0f)
         (if (rtl) target.right - (from.right - edge) else (from.left + edge) - target.left) + gap
     }
-    val shift = maxOf(distance * g, ahead).coerceIn(0f, distance.coerceAtLeast(0f))
+    val shift = maxOf(distance * level.coerceAtMost(1f), ahead.coerceAtMost(distance))
     return if (rtl) -shift else shift
 }
+
+/** How far closed the circle menu is (its growth) when the buttons it pushed away start to come back. */
+private const val SLIDE_BACK_AT = 0.3f
 
 /** Lets nothing inside be tapped or read out: for buttons slid off the screen. */
 private fun Modifier.untouchable(): Modifier = this
