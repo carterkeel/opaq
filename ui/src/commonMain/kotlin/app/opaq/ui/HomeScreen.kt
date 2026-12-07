@@ -193,18 +193,15 @@ fun HomeScreen(
         )
     }
     // The buttons the menu pushed away come back once it has nearly shrunk into its button: together,
-    // quickly, on a springy curve that carries them a little past their place before they settle
-    // (slideBack dips below 0). Until then they wait where they are; the menu's own edge still keeps
-    // them clear of it (slideAway). Reopening during the bounce springs them home from where they are
-    // while the menu catches up, so they never jump.
+    // sliding in from the right, quick at first and easing gently into place, with no overshoot.
+    // Until then they wait where they are; the menu's own edge still keeps them clear of it
+    // (slideAway). Reopening part way just holds them until the menu catches up, so they never jump.
     val slideBack = remember { Animatable(0f) }
     LaunchedEffect(showCircles) {
         if (!showCircles) {
             slideBack.snapTo(maxOf(circleGrow.value, slideBack.value))
             snapshotFlow { circleGrow.value }.first { it <= SLIDE_BACK_AT }
-            slideBack.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 600f))
-        } else if (slideBack.value < 0f) {
-            slideBack.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 600f))
+            slideBack.animateTo(0f, tween(360, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
         }
     }
     val slideLevel = { if (showCircles) maxOf(circleGrow.value, slideBack.value) else slideBack.value }
@@ -1193,9 +1190,8 @@ private fun CircleMenu(
  * How far (in px, signed: right, or left in RTL) to move [target], a button in the map's top bar, while
  * it is [level] of the way out and the circle menu growing out of [from] is [grow] open. It moves in
  * proportion to [level], from its place to just past the [bar]'s far edge (plus [gap], for the
- * shadow); opening, [level] is the menu's own growth, so both start, ease and stop together. A
- * [level] below 0 is the bounce on the way back: that much past its place, the other way. Whatever
- * [level] is, it stays [gap] ahead of the menu's edge (as drawn by [Reveal]), so the menu never
+ * shadow); opening, [level] is the menu's own growth, so both start, ease and stop together.
+ * Whatever [level] is, it stays [gap] ahead of the menu's edge (as drawn by [Reveal]), so the menu never
  * covers it, whatever the screen's width.
  */
 private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuWidth: Float, bar: Rect, gap: Float, rtl: Boolean): Float {
@@ -1207,7 +1203,7 @@ private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuW
         val edge = from.width + g * (menuWidth - from.width).coerceAtLeast(0f)
         (if (rtl) target.right - (from.right - edge) else (from.left + edge) - target.left) + gap
     }
-    val shift = maxOf(distance * level.coerceAtMost(1f), ahead.coerceAtMost(distance))
+    val shift = maxOf(distance * level.coerceIn(0f, 1f), ahead.coerceAtMost(distance))
     return if (rtl) -shift else shift
 }
 
