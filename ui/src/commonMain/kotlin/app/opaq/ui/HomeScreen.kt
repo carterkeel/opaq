@@ -417,7 +417,6 @@ fun HomeScreen(
             // The sharing and settings buttons slide out past the bar's far edge as the menu opens, in
             // step with it (the same eased curve, read while drawing, so each frame is just a redraw),
             // and never let its edge catch up with them; see slideAway.
-            val rtl = layoutDirection == LayoutDirection.Rtl
             val slideGap = with(density) { 8.dp.toPx() }
             val menuW by rememberUpdatedState(menuWidthPx)
 
