@@ -432,11 +432,12 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 3.dp,
                     modifier = Modifier
+                        .height(MAP_BUTTON_SIZE)
                         .onGloballyPositioned { circleButton = it.boundsInRoot() }
                         // The menu takes its place while it's out (it starts and ends looking just like it).
                         .graphicsLayer { alpha = if (showCircles || circleGrow.value > 0f || circleGrow.isRunning) 0f else 1f },
                 ) {
-                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(MAP_BUTTON_SIZE).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(circle.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(AppIcons.ChevronDown, contentDescription = "Switch circle")
                     }
@@ -530,7 +531,7 @@ fun HomeScreen(
                             shadowElevation = 3.dp,
                             modifier = Modifier.alpha(hiddenFraction),
                         ) {
-                            Row(Modifier.height(44.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.height(MAP_BUTTON_SIZE).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(AppIcons.People, contentDescription = "Show people")
                                 Spacer(Modifier.width(6.dp))
                                 Text("${circle.members.size}", style = MaterialTheme.typography.titleSmall)
@@ -766,7 +767,7 @@ private fun SharingToggle(sharing: Boolean, onToggle: () -> Unit) {
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 3.dp,
-        modifier = Modifier.height(44.dp).semantics { contentDescription = label },
+        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = label },
     ) {
         Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             SharingIcon(sharing, content, Modifier.size(22.dp))
@@ -808,7 +809,7 @@ private fun SharingIcon(sharing: Boolean, color: Color, modifier: Modifier) {
 
 @Composable
 private fun MapButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.size(44.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.size(MAP_BUTTON_SIZE)) {
         Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp)) }
     }
 }
@@ -1071,7 +1072,7 @@ private fun CircleMenu(
             Column(Modifier.width(width).onSizeChanged { onHeight(it.height) }) {
                 // The button it grew from, in the same place: name, and the arrow turning up.
                 Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Close", onClick = onDismiss)) {
-                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(MAP_BUTTON_SIZE).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(AppIcons.ChevronDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = 180f * grow.value })
                     }
@@ -1178,11 +1179,12 @@ private fun fadeBeforeMenu(grow: Float, reachedAt: Float): Float = (1f - (grow -
 private const val FADE_SPAN = 0.35f
 
 /**
- * The circle button's height, and the menu's top that replaces it. Fixed, because a tappable
- * surface is made at least 48 dp tall: a shorter row would sit lower in the button than in the
- * menu, and jump as one replaced the other.
+ * The height of every button in the map's top bar: the circle button, the sharing toggle and
+ * settings, so they line up. The circle menu's top row uses it too, so the menu starts and ends
+ * looking just like the button. Each button's surface is sized to it directly: a tappable surface
+ * still gets a 48 dp touch target, but that extra space is invisible and doesn't shift the content.
  */
-private val CIRCLE_BUTTON_HEIGHT = 48.dp
+private val MAP_BUTTON_SIZE = 44.dp
 
 /** The part of the circle menu shown while it grows: [width] by [height] from its top start corner. */
 private class Reveal(private val width: Float, private val height: Float, private val radius: Float, private val rtl: Boolean) : androidx.compose.ui.graphics.Shape {
