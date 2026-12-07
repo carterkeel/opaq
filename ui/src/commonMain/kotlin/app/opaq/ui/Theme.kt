@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -119,6 +120,13 @@ private val AppTypography = Typography(
     labelMedium = TextStyle(fontFamily = System, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp),
     labelSmall = TextStyle(fontFamily = System, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp),
 )
+
+/**
+ * Concentric corners: the corner radius for a shape set [padding] inside one whose corners have
+ * radius [outer], so both corners share a centre and the gap stays even round the bend. Zero once
+ * the padding reaches the outer radius (the inner shape's corner is then square).
+ */
+fun concentricRadius(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(0.dp)
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),

@@ -3,24 +3,31 @@ package app.opaq.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +36,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -63,11 +71,27 @@ fun matchesSearch(name: String, isMe: Boolean, filter: String): Boolean {
 /** "Search 4 people", or "Search 1 person". */
 fun searchPeopleLabel(count: Int) = "Search $count ${if (count == 1) "person" else "people"}"
 
+/** The search bar's height. Its ends are half this, so the bar is a pill. */
+private val SEARCH_BAR_HEIGHT = 44.dp
+
+/** The bar's corner radius. */
+private val SEARCH_BAR_RADIUS = SEARCH_BAR_HEIGHT / 2
+
+/**
+ * How far the close button's pressed circle sits in from the bar's edge, the same all round, so the
+ * circle shares the bar's corner centre ([concentricRadius]).
+ */
+private val SEARCH_CLOSE_INSET = 2.dp
+
 /**
  * A search bar at the top of a list of people, always there: a magnifying glass and "Search N
  * people" in a pill lined up with the rows below it. Tapping it brings up the keyboard
  * ([onFocus] is told, so the list can make room); a close button fades in while searching, and
  * clears the search and puts the keyboard away.
+ *
+ * The glass and the close button each sit in a square as tall as the bar, so their centres are the
+ * centres of the pill's round ends, and the close button's pressed circle keeps an even gap to the
+ * bar all the way round (radius = bar radius minus that gap).
  */
 @Composable
 fun SearchBar(
@@ -79,19 +103,23 @@ fun SearchBar(
     val focusManager = LocalFocusManager.current
     val label = searchPeopleLabel(count)
     val closeAlpha by animateFloatAsState(if (search.active) 1f else 0f, tween(160), label = "searchClose")
+    val closeInteraction = remember { MutableInteractionSource() }
+    val closeShape = RoundedCornerShape(concentricRadius(SEARCH_BAR_RADIUS, SEARCH_CLOSE_INSET))
     Row(
         modifier
             .fillMaxWidth()
             // 24 dp in on both sides, lined up with the faces and the info buttons' circles below.
             .padding(horizontal = 24.dp)
-            .height(44.dp)
-            .clip(RoundedCornerShape(50))
+            .height(SEARCH_BAR_HEIGHT)
+            .clip(RoundedCornerShape(SEARCH_BAR_RADIUS))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(48.dp, 44.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(SEARCH_BAR_HEIGHT), contentAlignment = Alignment.Center) {
             Icon(AppIcons.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         }
+        // Keeps the text where it was (48 dp in) now the glass sits on the corner centre.
+        Spacer(Modifier.width(4.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (search.query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             BasicTextField(
@@ -111,11 +139,25 @@ fun SearchBar(
                     .semantics { contentDescription = label },
             )
         }
-        IconButton(
-            onClick = { search.query = ""; focusManager.clearFocus() },
-            enabled = search.active,
-            modifier = Modifier.graphicsLayer { alpha = closeAlpha },
+        Box(
+            Modifier
+                .size(SEARCH_BAR_HEIGHT)
+                .graphicsLayer { alpha = closeAlpha }
+                .clickable(
+                    interactionSource = closeInteraction,
+                    indication = null,
+                    enabled = search.active,
+                    role = Role.Button,
+                ) { search.query = ""; focusManager.clearFocus() },
+            contentAlignment = Alignment.Center,
         ) {
+            Box(
+                Modifier
+                    .padding(SEARCH_CLOSE_INSET)
+                    .fillMaxSize()
+                    .clip(closeShape)
+                    .indication(closeInteraction, ripple()),
+            )
             Icon(AppIcons.Close, contentDescription = if (search.active) "Close search" else null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
