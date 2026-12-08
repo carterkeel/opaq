@@ -555,6 +555,7 @@ class CircleSecurityTest {
         val invite = InviteLinks.decode(a.engine.createInvite(c.id))!!
         b.engine.acceptInvite(invite, scannedInPerson = true)
         assertEquals(setOf("wss://ben.example", "wss://ana.example"), b.client.status.value.keys)
+        assertEquals(setOf("wss://ana.example"), b.client.limited.keys, "the invite's relay is limited to the join")
         assertEquals(listOf("wss://ben.example"), b.engine.state.value.relays, "not saved")
         sync(a, b)
         a.engine.approve(a.engine.state.value.joinRequests.single().id)
