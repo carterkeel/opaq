@@ -168,12 +168,13 @@ class EngineTest {
     }
 
     @Test
-    fun managersCanInviteButOnlyTheAdminChoosesThem() = runTest {
+    fun anyoneInTheCircleCanInvite() = runTest {
         val a = engine()
         val c = a.createCircle("Family")
         assertTrue(a.canInvite(c))
         assertTrue(a.createInvite(c.id).startsWith("opaq://join#"))
-        val stranger = Member("f".repeat(64), "Nobody")
-        assertFailsWith<IllegalArgumentException> { a.setManager(c.id, stranger.pubkey, true) }
+        // Not with a key this phone knows was replaced, and not for a circle it isn't in.
+        assertFalse(a.canInvite(c.copy(stale = true)))
+        assertFalse(a.canInvite(c.copy(members = listOf(Member("f".repeat(64), "Nobody")))))
     }
 }

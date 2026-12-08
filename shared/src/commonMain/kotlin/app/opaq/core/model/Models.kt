@@ -57,6 +57,16 @@ const val THEME_MIDNIGHT = "midnight"
 @Serializable
 data class AppState(
     val identitySecretHex: String,
+    /**
+     * This phone's ML-KEM-768 private key, as its 64-byte seed (hex). Null where ML-KEM isn't
+     * available (iOS before 26) and until the engine first starts; made then, and kept in backups.
+     */
+    val kemSeedHex: String? = null,
+    /**
+     * Other people's ML-KEM-768 public keys (base64url) by identity public key, from their signed
+     * profiles and join requests. Sealed DMs to anyone listed here use the hybrid seal.
+     */
+    val kemKeys: Map<String, String> = emptyMap(),
     val myName: String = "",
     val relays: List<String> = DEFAULT_RELAYS,
     /** How many of [RELAY_DEFAULTS_CHANGES] this state has already been given. */
@@ -142,6 +152,9 @@ data class MemberProfile(
     val updated: Long,
 )
 
+/** Everyone in a circle can invite people, unless their phone knows the circle's key was replaced. */
+fun Circle.canInvite(pubkey: String): Boolean = !stale && members.any { it.pubkey == pubkey }
+
 @Serializable
 data class Circle(
     val id: String,
@@ -150,8 +163,6 @@ data class Circle(
     val epoch: Int,
     val adminPubkey: String,
     val members: List<Member>,
-    /** Members the admin allowed to invite and approve people. Only the admin removes or rotates keys. */
-    val managers: List<String> = emptyList(),
     /** Previous key, accepted for a short overlap after a rotation. */
     val previousKeyHex: String? = null,
     val previousEpoch: Int? = null,
@@ -175,6 +186,13 @@ data class Circle(
     val oldControls: List<OldControl> = emptyList(),
     /** v2 admin: when a fresh key was last made (removal, weekly rotation, or creation). */
     val rotatedAt: Long = 0,
+    /**
+     * Admin: this epoch's key may have reached someone without the post-quantum (hybrid) seal: a
+     * member had no known ML-KEM key when a roster went out, or someone joined whose key we didn't
+     * know. Once everyone's key is known, the admin rotates, so the next epoch is quantum-safe.
+     * True for circles from before ML-KEM.
+     */
+    val classicalKeyOut: Boolean = true,
     /** v2 admin: when the last heartbeat for this epoch was published. */
     val heartbeatPublishedAt: Long = 0,
     /** v2 member: time of the newest valid admin heartbeat (or roster) for the current epoch. */
@@ -182,7 +200,7 @@ data class Circle(
     /** v2 member: the admin said this epoch is over, or a newer one exists. Publishing stops. */
     val stale: Boolean = false,
     val rosterRequestedAt: Long = 0,
-    /** v2 admin or manager: members who haven't confirmed the newest roster yet. */
+    /** v2, whoever sent the newest roster: members who haven't confirmed it yet. */
     val pendingAcks: List<PendingAck> = emptyList(),
     /** Who joined and left, and when; newest last. Kept on this phone only. */
     val history: List<MembershipEvent> = emptyList(),
@@ -307,6 +325,8 @@ data class JoinRequest(
     val receivedAt: Long,
     /** v2: the invite secret, so the approval can reach the joiner's invite inbox. */
     val secret: String? = null,
+    /** The joiner's ML-KEM-768 public key (base64url), from their signed request. */
+    val kem: String? = null,
 )
 
 /** Our join request was turned away. [reason] is a [app.opaq.core.protocol.JoinRefusedBody] reason. */

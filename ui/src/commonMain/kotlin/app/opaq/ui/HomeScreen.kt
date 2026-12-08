@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import app.opaq.core.model.canInvite
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -725,8 +726,8 @@ fun HomeScreen(
                 onSelect = { onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
-                // The admin and managers invite from here; Everyone (#147) has no invite of its own.
-                onInvite = if (!isEveryone && (circle.adminPubkey == me || me in circle.managers)) {
+                // Anyone in the circle invites from here; Everyone (#147) has no invite of its own.
+                onInvite = if (!isEveryone && circle.canInvite(me)) {
                     { showCircles = false; onAdd(circle.id) }
                 } else {
                     null
@@ -1018,7 +1019,6 @@ private fun PeopleList(
                         )
                         val role = when (m.pubkey) {
                             circle.adminPubkey -> "Admin"
-                            in circle.managers -> "Manager"
                             else -> null
                         }
                         if (role != null) {
