@@ -115,7 +115,9 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
     override val sharingHint: @Composable () -> Unit = {
         val authorization by location.authorization.collectAsState()
         val island = remember { hasDynamicIsland() }
-        if (island) PillSwipeHint(needsAlways = authorization != kCLAuthorizationStatusAuthorizedAlways)
+        // With Always access iOS shows no pill at all (showsBackgroundLocationIndicator is off and
+        // there's no background session), so there's nothing to hide: only While Using gets the card.
+        if (island && authorization != kCLAuthorizationStatusAuthorizedAlways) PillSwipeHint(needsAlways = true)
     }
 
     /**
