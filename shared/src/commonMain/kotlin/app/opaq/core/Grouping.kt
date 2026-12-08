@@ -62,6 +62,20 @@ object Grouping {
         return zoom.takeIf { it <= MAX_SPLIT_ZOOM }?.let { max(it, 0.0) }
     }
 
+    /**
+     * Where ([lat], [lon]) is drawn on a flat (untilted, unrotated) map at [zoom], in dp from where
+     * ([centerLat], [centerLon]) is drawn: the copy of the world nearest that point, so someone
+     * stays put on the map however far it's panned, even off screen or across the date line.
+     */
+    fun offsetFrom(centerLat: Double, centerLon: Double, lat: Double, lon: Double, zoom: Double): Pair<Double, Double> {
+        val (cx, cy) = project(centerLat, centerLon)
+        val (x, y) = project(lat, lon)
+        var dx = x - cx
+        dx -= kotlin.math.floor(dx + 0.5)
+        val size = worldSize(zoom)
+        return dx * size to (y - cy) * size
+    }
+
     private fun worldSize(zoom: Double) = 512.0 * pow2(zoom)
 
     private fun pow2(z: Double) = kotlin.math.exp(z * ln(2.0))

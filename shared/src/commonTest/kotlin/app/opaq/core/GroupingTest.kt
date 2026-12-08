@@ -38,4 +38,20 @@ class GroupingTest {
         // About a metre apart: would need a zoom past what the map shows.
         assertNull(Grouping.splitZoom(listOf(pensacola, 30.35001 to -87.21)))
     }
+
+    @Test
+    fun offsetFollowsThePanEvenOffScreen() {
+        // Zoomed out over Asia: the US is far to the west, off the left of the screen, not at its edge.
+        val (dx, dy) = Grouping.offsetFrom(40.0, 90.0, 40.0, -90.0, zoom = 1.0)
+        assertEquals(-512.0, dx, 1e-6)
+        assertEquals(0.0, dy, 1e-6)
+        // Panning further east moves it further west, smoothly, until the nearer copy of the world takes over.
+        val further = Grouping.offsetFrom(40.0, 100.0, 40.0, -90.0, zoom = 1.0).first
+        assertEquals(1024.0 * 170 / 360, further, 1e-6)
+        assertTrue(Grouping.offsetFrom(40.0, 80.0, 40.0, -90.0, zoom = 1.0).first < -512.0 * 0.9)
+        // Across the date line it takes the near way round.
+        assertEquals(2048.0 * 2 / 360, Grouping.offsetFrom(0.0, 179.0, 0.0, -179.0, zoom = 2.0).first, 1e-6)
+        // North is up.
+        assertTrue(Grouping.offsetFrom(0.0, 0.0, 50.0, 0.0, zoom = 3.0).second < 0)
+    }
 }
