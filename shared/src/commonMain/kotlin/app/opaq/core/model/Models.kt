@@ -7,7 +7,7 @@ val DEFAULT_RELAYS = listOf(
     "wss://relay.primal.net",
     "wss://relay.snort.social",
     "wss://relay.coinos.io",
-    "wss://relay.angor.io",
+    "wss://relay.nos.social",
 )
 
 /** One change to [DEFAULT_RELAYS] after release. */
@@ -32,6 +32,9 @@ val RELAY_DEFAULTS_CHANGES = listOf(
     // nostr.bitcoiner.social refuses a burst of updates from keys it doesn't know ("not in our web of trust"),
     // and every Opaq publisher key is new to it. relay.angor.io takes bursts and serves sealed DMs without sign-in.
     RelayDefaultsChange(add = listOf("wss://relay.angor.io"), remove = listOf("wss://nostr.bitcoiner.social")),
+    // relay.angor.io dropped the connection about 10 times an hour on an iPhone (177 times in 18 hours, often
+    // -1011 bad responses, against 32 to 63 for the others), and each reconnect costs battery.
+    RelayDefaultsChange(add = listOf("wss://relay.nos.social"), remove = listOf("wss://relay.angor.io")),
 )
 
 /** [this] with any changes to the default relays made since it was saved. */

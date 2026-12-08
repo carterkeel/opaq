@@ -20,6 +20,7 @@ These are product decisions, not style preferences. Don't weaken them without th
 - **Never log locations, keys or message contents.** `Log.d("Opaq", …)` is for relay status only.
 - **Keys stay on the device.** State is encrypted with an Android Keystore key and excluded from backups (`data_extraction_rules.xml`, `allowBackup=false`).
 - **Consent and anti-stalkerware.** Joining needs an explicit tap, whoever made the invite approves every join (since Dec 2026 anyone in the circle can invite, at the owner's request), and Android shows a persistent "Sharing with N people" notification. Keep all of these.
+- **iOS keeps Opaq awake with the background location session.** Whenever sharing is on and "Sleep while still" is off, Opaq holds the `CLBackgroundActivitySession` and `CLServiceSession` (`IosLocationService.wantsSession`), with While Using and Always access alike. The blue location pill that can't be swiped away is the accepted cost. Never drop the session to make the pill swipeable or hide it: a full-day test in Dec 2026 of the no-session setup (#215) sent still updates only every 30 to 35 minutes, against about every 5 minutes with the session. The pill goes away only when "Sleep while still" is on and the phone is asleep (#264).
 
 ## Layout
 
