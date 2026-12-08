@@ -135,6 +135,10 @@ private fun mapStyle(dark: Boolean): BaseStyle = BaseStyle.Uri(if (dark) DARK_ST
 /** Text the map must show for OpenFreeMap / OpenMapTiles / OpenStreetMap data. */
 const val MAP_ATTRIBUTION = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
 
+/** The credits' colour: the map has its own light or dark look, so the phone's theme would make them vanish on it. */
+fun mapCreditColor(darkMap: Boolean): androidx.compose.ui.graphics.Color =
+    if (darkMap) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f) else Palette.Ink.copy(alpha = 0.65f)
+
 /** Rotation is off, as it was with the Android-only map. */
 private val Interactions = MapInteractions(MapInteractions.Standard) {
     camera { rotate { enabled = false } }

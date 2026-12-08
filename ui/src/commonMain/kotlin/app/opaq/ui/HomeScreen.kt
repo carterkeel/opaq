@@ -569,7 +569,7 @@ fun HomeScreen(
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    color = mapCreditColor(state.darkMap),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .offset { IntOffset((gap + insetStart).roundToInt(), -(insetBottom + with(density) { 4.dp.toPx() }).roundToInt()) },
@@ -641,7 +641,7 @@ fun HomeScreen(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                color = mapCreditColor(state.darkMap),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
