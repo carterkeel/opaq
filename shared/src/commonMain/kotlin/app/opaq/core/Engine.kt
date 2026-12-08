@@ -180,10 +180,6 @@ class Engine(
     private val lookups = HashMap<String, Lookup>()
     private val lookupMutex = Mutex()
 
-    /** While a short link is looked up, the default relays are used too: a short link names none. */
-    @kotlin.concurrent.Volatile
-    private var lookingUp = false
-
     /** Details tags we listen on: our own invites' until a relay has them, and lookups'. */
     @kotlin.concurrent.Volatile
     private var detailsIndex: Set<String> = emptySet()
@@ -271,7 +267,7 @@ class Engine(
         if (connected) return
         connected = true
         pool.setSocksProxy(torProxy())
-        pool.setRelays(effectiveRelays())
+        applyRelayScopes()
         refreshSubscriptions()
         publishProfileIfDue()
     }
@@ -439,25 +435,45 @@ class Engine(
         checkReady()
         val clean = relays.mapNotNull { RelayUrls.clean(it) }.distinct()
         update { it.copy(relays = clean) }
-        pool.setRelays(effectiveRelays())
+        applyRelayScopes()
         refreshSubscriptions()
     }
 
     /**
-     * The user's relays, plus relays an invite asked for while that join is still in progress, and
-     * the default relays while a short invite link is looked up (#195).
+     * The user's own relays. Only these ever get this phone's subscriptions and updates. Short
+     * links are looked up on them alone (#195), never on relays the user removed.
      */
     private fun effectiveRelays(): List<String> {
         testRelays?.let { test -> return test.mapNotNull { RelayUrls.clean(it) }.distinct() }
-        val s = state.value
-        val lookup = if (lookingUp) DEFAULT_RELAYS else emptyList()
-        return (s.relays + s.pendingJoins.flatMap { it.relays } + lookup).mapNotNull { RelayUrls.clean(it) }.distinct()
+        return state.value.relays.mapNotNull { RelayUrls.clean(it) }.distinct()
     }
 
     /**
+     * Relays an invite asked for, while that join is in progress: each is limited to the one
+     * subscription for that join's inbox ([joinSubscription]) and gets only the join request.
+     */
+    private fun inviteRelays(): Map<String, Set<String>> {
+        if (testRelays != null) return emptyMap()
+        val own = effectiveRelays().toSet()
+        val scopes = mutableMapOf<String, MutableSet<String>>()
+        state.value.pendingJoins.forEach { p ->
+            p.relays.mapNotNull { RelayUrls.clean(it) }.filter { it !in own && RelayUrls.isPublic(it) }.forEach { url ->
+                scopes.getOrPut(url) { mutableSetOf() } += joinSubscription(p)
+            }
+        }
+        return scopes
+    }
+
+    private suspend fun applyRelayScopes() = pool.setRelays(effectiveRelays(), inviteRelays())
+
+    /** The inbox a join's answers arrive on, and the subscription id for it. */
+    private fun joinInbox(p: PendingJoin): String = p.inbox ?: myPubkey
+    private fun joinSubscription(p: PendingJoin): String = SUB_JOIN_PREFIX + PlatformCrypto.sha256(joinInbox(p).encodeToByteArray()).toHex().take(12)
+
+    /**
      * Whether invites get a short link (#195): its details go on the relays and the joiner's phone
-     * looks for them on its own and the default relays, so at least one of ours must be a default
-     * one. Someone using only their own relays gets the long link, and nothing is published.
+     * looks for them on its own relays, which most people leave on the defaults, so at least one of
+     * ours must be a default one. Someone using only their own relays gets the long link, and nothing is published.
      */
     private fun shortLinksPossible(): Boolean {
         if (testRelays != null) return true
@@ -717,7 +733,7 @@ class Engine(
     }
 
     /**
-     * Finds the invite behind a short link (#195) on the relays: ours and the default ones. Waits
+     * Finds the invite behind a short link (#195) on the user's own relays. Waits
      * up to [waitMillis] for them, and a moment longer once found in case a slower relay has a
      * newer copy (a cancellation). Every copy is checked: signed by the inviter, for this secret,
      * from the key the link's fingerprint names. Anything else under the same tag is ignored.
@@ -734,9 +750,7 @@ class Engine(
         val lookup = Lookup(short)
         lookupMutex.withLock {
             lookups[tag] = lookup
-            lookingUp = true
         }
-        pool.setRelays(effectiveRelays())
         refreshSubscriptions()
         try {
             var waited = 0L
@@ -760,9 +774,7 @@ class Engine(
         } finally {
             lookupMutex.withLock {
                 lookups.remove(tag)
-                lookingUp = lookups.isNotEmpty()
             }
-            pool.setRelays(effectiveRelays())
             refreshSubscriptions()
         }
     }
@@ -800,7 +812,8 @@ class Engine(
         checkReady()
         require(invite.e > now()) { "This invite has expired" }
         require(invite.k != myPubkey) { "This is your own invite" }
-        val extra = invite.r.mapNotNull { RelayUrls.clean(it) }.filter { it !in state.value.relays }.take(4)
+        // Only public relays: an invite can't point this phone at the local network.
+        val extra = invite.r.mapNotNull { RelayUrls.clean(it) }.filter { it !in state.value.relays && RelayUrls.isPublic(it) }.take(4)
         if (keepRelays && extra.isNotEmpty()) requireAuthorized() // changing relays needs the PIN
         if (scannedInPerson || codesMatch) setVerified(invite.k, true)
         if (keepRelays && extra.isNotEmpty()) applyRelays(state.value.relays + extra)
@@ -812,10 +825,10 @@ class Engine(
                 joinRefusals = it.joinRefusals.filterNot { r -> r.circleId == invite.c },
             )
         }
-        pool.setRelays(effectiveRelays())
+        applyRelayScopes()
         refreshSubscriptions()
         val body = JoinRequestBody(myPubkey, now(), invite.c, invite.s, state.value.myName)
-        pool.publish(DirectMessages.seal(identity, invite.k, body, now(), inbox ?: invite.k))
+        pool.publish(DirectMessages.seal(identity, invite.k, body, now(), inbox ?: invite.k), alsoTo = if (keepRelays) emptyList() else extra)
     }
 
     /** Clears the message about a join that was turned away. */
@@ -1331,7 +1344,7 @@ class Engine(
             if (started) connectIfNeeded()
             return
         }
-        pool.setRelays(effectiveRelays())
+        applyRelayScopes()
         refreshSubscriptions()
         publishProfileIfDue()
     }
@@ -1881,7 +1894,7 @@ class Engine(
                 joinRefusals = (s.joinRefusals.filterNot { it.circleId == p.circleId } + refusal).takeLast(10),
             )
         }
-        if (p.relays.isNotEmpty()) pool.setRelays(effectiveRelays())
+        if (p.relays.isNotEmpty()) applyRelayScopes()
         refreshSubscriptions()
         _notices.tryEmit(Notice("Couldn't join ${p.circleName}", refusal.message))
     }
@@ -1978,7 +1991,7 @@ class Engine(
                 locations = st.locations + (rc.id to st.locations[rc.id].orEmpty().filterKeys { it in memberKeys }),
             )
         }
-        if (pending != null && pending.relays.isNotEmpty()) pool.setRelays(effectiveRelays())
+        if (pending != null && pending.relays.isNotEmpty()) applyRelayScopes()
         refreshSubscriptions()
         val approver = members.firstOrNull { it.pubkey == from }?.name ?: oldMembers.firstOrNull { it.pubkey == from }?.name
         joined.filter { it.pubkey != myPubkey }.forEach {
@@ -2064,6 +2077,9 @@ class Engine(
         val s = state.value
         val index = mutableMapOf<String, TagTarget>()
         val inboxes = mutableMapOf<String, InboxRef>()
+        // Joins in progress: known inboxes, but each asked for in a subscription of its own, the only
+        // one the invite's relays get.
+        val inboxIndexOnly = mutableMapOf<String, InboxRef>()
         s.circles.forEach { c ->
             val v2 = c.version >= 2
             // Current and previous hour, so updates published just before the hour still arrive.
@@ -2098,12 +2114,12 @@ class Engine(
         // Open invites and joins in progress have their own inboxes.
         // Used, cancelled and recently expired invites too, to tell late joiners why they can't join.
         s.invites.filter { it.v >= 2 }.forEach { inboxes[InviteLinks.inbox(it.secret)] = InboxRef(it.circleId, null, inviteSecret = it.secret) }
-        s.pendingJoins.forEach { p -> p.inbox?.let { inboxes[it] = InboxRef(p.circleId, null) } }
+        s.pendingJoins.forEach { p -> p.inbox?.let { inboxIndexOnly[it] = InboxRef(p.circleId, null) } }
         // Our public key is only needed as an inbox for v1 circles, v1 invites and joins through them.
         val needIdentity = s.circles.any { it.version < 2 } || s.pendingJoins.any { it.inbox == null } || s.invites.any { it.v < 2 && !it.used && it.expiresAt > t }
         if (needIdentity) inboxes[myPubkey] = InboxRef(null, null)
         tagIndex = index
-        inboxIndex = inboxes
+        inboxIndex = inboxes + inboxIndexOnly
         // Short links (#195): our own invites' details until a relay has them, and links being looked up.
         val detailTags = (
             s.invites.filter { it.details != null && !it.detailsOnRelay && it.expiresAt > t }.map { InviteLinks.detailsTag(it.secret) } +
@@ -2116,6 +2132,7 @@ class Engine(
             // hourly tags do, instead of every minute, which made every relay replay a week of messages
             // each time and looked like abuse to relays that refuse the subscription.
             if (inboxes.isNotEmpty()) put(SUB_DIRECT, listOf(Filter(kinds = listOf(Kinds.SEALED_DIRECT), tagP = inboxes.keys.sorted(), since = directSince(t))))
+            s.pendingJoins.forEach { p -> put(joinSubscription(p), listOf(Filter(kinds = listOf(Kinds.SEALED_DIRECT), tagP = listOf(joinInbox(p)), since = directSince(t)))) }
             val circleTags = index.filterValues { it.kind != TagKind.CONTROL }.keys.sorted()
             if (circleTags.isNotEmpty()) put(SUB_CIRCLES, listOf(Filter(kinds = listOf(Kinds.CIRCLE_UPDATE), tagD = circleTags)))
             val controlTags = index.filterValues { it.kind == TagKind.CONTROL }.keys.sorted()
@@ -2142,7 +2159,7 @@ class Engine(
             )
         }
         mutex.withLock { while (seen.size > 5000) seen.remove(seen.first()) }
-        if (hadTemporaryRelays) pool.setRelays(effectiveRelays())
+        if (hadTemporaryRelays) applyRelayScopes()
     }
 
     private suspend fun update(transform: (AppState) -> AppState) {
@@ -2276,6 +2293,7 @@ class Engine(
         private const val SUB_CIRCLES = "qm-circles"
         private const val SUB_CONTROL = "qm-ctl"
         private const val SUB_INVITES = "qm-inv"
+        private const val SUB_JOIN_PREFIX = "qm-join-"
 
         /** A short-link lookup looks at no more than this many events, and keeps this many that check out. */
         private const val MAX_LOOKUP_EVENTS = 500
