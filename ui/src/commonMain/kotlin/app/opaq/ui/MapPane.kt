@@ -159,8 +159,8 @@ private object LastCamera {
  *   is the group's middle ([PinArranger]). Faces glide, grow and shrink between their own pins and
  *   their group as you zoom, and the backdrop morphs with them ([PeopleAnimator]). They're drawn
  *   over the map in Compose ([PeopleLayer]), not as map symbols, so they never fade or swap order.
- * - Tapping a face calls [onPersonClick] with their id, in a group too. Tapping a group's backdrop
- *   or pointer calls [onGroupClick] with everyone in it and the area its faces cover on screen,
+ * - Tapping someone on their own calls [onPersonClick] with their id. Tapping a group (a face,
+ *   the backdrop or the pointer) calls [onGroupClick] with everyone in it and the area its faces cover on screen,
  *   after moving the map if needed so a list can pop up above them, clear of the controls at the top.
  * - Moving people travel smoothly between updates, along the roads on screen ([rememberMovingMarkers]).
  * - [bottomInset] keeps centred points above the people sheet, [endInset] clear of the side panel in landscape.
