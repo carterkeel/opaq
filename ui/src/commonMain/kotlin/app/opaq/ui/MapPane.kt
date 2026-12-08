@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.opaq.core.GeoPoint
-import app.opaq.core.Grouping
 import app.opaq.core.HistoryPoint
 import app.opaq.core.MotionPolicy
 import app.opaq.core.HistorySegment
@@ -154,14 +153,15 @@ private object LastCamera {
  * - It opens at city level around you, and [focus] glides the camera to a point (yourself for the
  *   recenter button, or a person you tapped).
  * - A person's dot shows their profile photo if they have one, otherwise their initial.
- * - Each face stands on a white pointer whose tip is the person's spot. People whose dots would
- *   overlap are stacked in a ring above a shared pointer: two side by side, three in a triangle,
- *   four in a square ([Grouping], [stackSlot]), with one pointer per area they're in. Faces glide
- *   into and out of a stack as you zoom (#146). They're drawn over the map in Compose
- *   ([PeopleOverlay]), not as map symbols, so they never fade or swap order while zooming.
- * - Tapping a person's dot calls [onPersonClick] with their id. Tapping a stack calls
- *   [onGroupClick] with everyone in it and the area its faces cover on screen, after moving the map
- *   if needed so a list can pop up above them, clear of the controls at the top.
+ * - Each face stands on a white pointer whose tip is the person's spot. People whose pins would
+ *   overlap form a group (#146): their faces packed on one white backdrop, each on the side of the
+ *   group where they really are and sized by how recently they moved, above one pointer whose tip
+ *   is the group's middle ([PinArranger]). Faces glide, grow and shrink between their own pins and
+ *   their group as you zoom, and the backdrop morphs with them ([PeopleAnimator]). They're drawn
+ *   over the map in Compose ([PeopleLayer]), not as map symbols, so they never fade or swap order.
+ * - Tapping a face calls [onPersonClick] with their id, in a group too. Tapping a group's backdrop
+ *   or pointer calls [onGroupClick] with everyone in it and the area its faces cover on screen,
+ *   after moving the map if needed so a list can pop up above them, clear of the controls at the top.
  * - Moving people travel smoothly between updates, along the roads on screen ([rememberMovingMarkers]).
  * - [bottomInset] keeps centred points above the people sheet, [endInset] clear of the side panel in landscape.
  * - [places] (alert areas, #151) are drawn as faint circles, true to scale, under the people.
@@ -188,14 +188,11 @@ fun MapPane(
     val shown = rememberMovingMarkers(markers, roads)
     // People whose dots would overlap at this zoom, regrouped every half zoom level (#146). You come
     // first, then people online, so your face is in front and your group doesn't move as others pass.
+    // Each group's faces are packed round its middle, each on its own side of it and sized by how
+    // recently they moved ([PinArranger]); the layer drawing them glides everything between layouts.
     var groupZoom by remember { mutableStateOf(CITY_ZOOM) }
-    val groups = remember(shown, groupZoom) {
-        val ordered = shown.sortedWith(compareBy({ it.kind.ordinal }, { it.id }))
-        Grouping.group(ordered.map { it.lat to it.lon }, groupZoom).map { g -> g.map { ordered[it] } }
-    }
-    // Each face glides into its place in a stack, and back out, rather than jumping.
-    var zoom by remember { mutableStateOf(CITY_ZOOM) }
-    val faces = rememberStackedFaces(groups, zoom)
+    val arranger = remember { PinArranger() }
+    val groups = remember(shown, groupZoom) { arranger.arrange(shown, groupZoom, epochMillis() / 1000.0) }
     // One picture per person: their photo or initial inside their status ring, dimmed when offline.
     val measurer = rememberTextMeasurer()
     val ringColors = Format.Ring.entries.associateWith { ringColor(it) }
@@ -220,26 +217,15 @@ fun MapPane(
             callbacks {
                 click {
                     onEvent { e ->
-                        val hit = mapRef[0]?.let { state -> hits.at(e.screenOffset) { lat, lon -> state.screenLocationFromPosition(Position(lon, lat)) } }
-                        when {
-                            hit == null -> ClickResult.Pass
-                            hit.group != null -> {
-                                // The area all the stack's faces cover, so a list can point above the top one.
-                                val spot = mapRef[0]?.screenLocationFromPosition(Position(hit.lon, hit.lat))
-                                val centres = hits.targets.filter { it.group == hit.group && it.lat == hit.lat && it.lon == hit.lon }.map { it.centre }.ifEmpty { listOf(hit.centre) }
-                                val r = FACE_DP / 2
-                                val faces = if (spot == null) {
-                                    DpRect(e.screenOffset.x - r.dp, e.screenOffset.y - r.dp, e.screenOffset.x + r.dp, e.screenOffset.y + r.dp)
-                                } else {
-                                    DpRect(
-                                        spot.x + (centres.minOf { it.x } - r).dp, spot.y + (centres.minOf { it.y } - r).dp,
-                                        spot.x + (centres.maxOf { it.x } + r).dp, spot.y + (centres.maxOf { it.y } + r).dp,
-                                    )
-                                }
-                                stackTap[0]?.invoke(hit.group, faces) ?: onGroup(hit.group, faces)
+                        // A face picks its person, in a group too; the backdrop or pointer of a
+                        // group (between faces) lists who's in it.
+                        when (val hit = hits.at(e.screenOffset)) {
+                            null -> ClickResult.Pass
+                            is FaceHits.Hit.Person -> { onPerson(hit.id); ClickResult.Consume }
+                            is FaceHits.Hit.Group -> {
+                                stackTap[0]?.invoke(hit.ids, hit.faces) ?: onGroup(hit.ids, hit.faces)
                                 ClickResult.Consume
                             }
-                            else -> { onPerson(hit.id); ClickResult.Consume }
                         }
                     }
                 }
@@ -276,10 +262,7 @@ fun MapPane(
 
     // Regroup every half zoom level, as the map zooms.
     LaunchedEffect(mapState) {
-        snapshotFlow { mapState.cameraPosition.zoom }.collect {
-            zoom = it
-            groupZoom = floor(it * 2) / 2
-        }
+        snapshotFlow { floor(mapState.cameraPosition.zoom * 2) / 2 }.collect { groupZoom = it }
     }
 
     // Where to aim the camera so [lat], [lon] shows in the middle of the map above the people sheet
@@ -381,8 +364,19 @@ fun MapPane(
             uiOptions = remember { overlayMapUiOptions() },
             overlay = {
                 WorldEdges(darkMap, mapState.cameraPosition.center.longitude, boxWidth, boxHeight)
-                PeopleOverlay(groups, faces, faceIcons.toMap(), ::faceKey, zoom, hits)
+                PinLabels(groups)
             },
+        )
+        // Drawn over the map in one canvas that follows the camera every frame, rather than as map
+        // symbols (which faded and swapped order while zooming) or one placed piece per group.
+        PeopleLayer(
+            groups = groups,
+            painters = faceIcons.toMap(),
+            keyOf = ::faceKey,
+            camera = { mapState.cameraPosition },
+            project = { m -> runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
+            hits = hits,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -627,152 +621,10 @@ internal fun faceKey(m: MapMarker): String = "${m.id}:${m.kind.ordinal}:${m.ring
 
 
 
-/**
- * A face as drawn: at its person's own spot, shifted by ([dx], [dy]) dp, its drawing order, its
- * stack's people, and whether it's the one the stack's pointer stands on ([anchor]).
- */
-internal data class StackedFace(val marker: MapMarker, val dx: Double, val dy: Double, val order: Int, val ids: String?, val anchor: Boolean = false)
-
-/**
- * Where a face belongs: [anchor]'s spot plus ([sx], [sy]) dp, in place [ring] round its stack.
- * Someone on their own is their own anchor.
- */
-private data class Slot(val anchor: String, val sx: Double, val sy: Double, val order: Int, val ids: String?, val ring: Int = 0)
-
-/** How long a face takes to glide into or out of a stack. */
-private const val STACK_MILLIS = 400.0
-
-private fun slots(groups: List<List<MapMarker>>, zoom: Double, previous: Map<String, Slot>): Map<String, Slot> = buildMap {
-    val world = 512.0 * kotlin.math.exp(zoom * ln(2.0))
-    groups.forEach { g ->
-        val ids = if (g.size > 1) g.joinToString(",") { it.id } else null
-        // Raised so the faces rest on their pointer, whose tip is the spot.
-        val lift = stackLift(g.size)
-        val places = ringPlaces(g, ids, world, previous)
-        g.forEachIndexed { i, m ->
-            val k = places[i]
-            val (sx, sy) = stackSlot(k, g.size)
-            put(m.id, Slot(g.first().id, sx, sy - lift, g.size - k, ids, k))
-        }
-    }
-}
-
-/**
- * Which place round the ring each person in stack [g] takes: the one on the side of the stack
- * nearest where they really are, so someone to the west sits on the left and pointers fanning out
- * to different places never cross. (The arrangement with the shortest total distance from faces
- * to spots never has two pointers crossing.) The arrangement already shown is kept unless a new
- * one is clearly better, so faces don't swap back and forth as people move a little.
- */
-private fun ringPlaces(g: List<MapMarker>, ids: String?, world: Double, previous: Map<String, Slot>): IntArray {
-    val n = g.size
-    if (n < 2) return IntArray(n)
-    val pts = g.map { mercatorOf(it.lat, it.lon) }
-    val cx = pts.sumOf { it.first } / n
-    val cy = pts.sumOf { it.second } / n
-    val rel = pts.map { (x, y) -> (x - cx) * world to (y - cy) * world }
-    val ring = (0 until n).map { stackSlot(it, n) }
-    fun cost(a: IntArray) = (0 until n).sumOf { i -> kotlin.math.hypot(ring[a[i]].first - rel[i].first, ring[a[i]].second - rel[i].second) }
-    var best = IntArray(n) { it }
-    var bestCost = cost(best)
-    if (n <= 6) {
-        // Every arrangement: at most 720.
-        val a = IntArray(n) { it }
-        fun permute(k: Int) {
-            if (k == n) { val c = cost(a); if (c < bestCost - 1e-6) { bestCost = c; best = a.copyOf() }; return }
-            for (j in k until n) {
-                a[k] = a[j].also { a[j] = a[k] }
-                permute(k + 1)
-                a[k] = a[j].also { a[j] = a[k] }
-            }
-        }
-        permute(0)
-    } else {
-        // Larger stacks: people in order of direction from the middle, matched to the ring's places
-        // in the same order, at whichever turn fits best.
-        val byAngle = (0 until n).sortedBy { kotlin.math.atan2(rel[it].second, rel[it].first) }
-        val placesByAngle = (0 until n).sortedBy { kotlin.math.atan2(ring[it].second, ring[it].first) }
-        for (turn in 0 until n) {
-            val a = IntArray(n)
-            byAngle.forEachIndexed { k, person -> a[person] = placesByAngle[(k + turn) % n] }
-            val c = cost(a)
-            if (c < bestCost - 1e-6) { bestCost = c; best = a }
-        }
-    }
-    val shown = g.map { previous[it.id] }
-    if (shown.all { it != null && it.ids == ids } && shown.map { it!!.ring }.toSet().size == n) {
-        val kept = IntArray(n) { shown[it]!!.ring }
-        if (cost(kept) <= bestCost * 1.15 + 3.0) return kept
-    }
-    return best
-}
-
 /** Web Mercator, as a fraction of the world across and down. */
 internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
     val phi = lat.coerceIn(-85.0511, 85.0511) * PI / 180.0
     return (lon + 180.0) / 360.0 to (1.0 - ln(kotlin.math.tan(phi) + 1.0 / cos(phi)) / PI) / 2.0
-}
-
-/**
- * The faces as they should be drawn right now (#146).
- *
- * Every face stays at its own person's spot on the map, and a stack is made by shifting the
- * picture (`icon-offset`) to the stack's centre and round its circle. Moving the point itself by
- * more than a couple of pixels between redraws makes MapLibre treat it as a new symbol and fade it
- * in from transparent, which flashed. When someone joins or leaves a stack, the shift glides from
- * the old slot to the new one over [STACK_MILLIS]. Both slots are worked out at the current
- * [zoom], so a glide stays right while the map zooms.
- */
-@Composable
-private fun rememberStackedFaces(groups: List<List<MapMarker>>, zoom: Double): List<StackedFace> {
-    val clock = remember { kotlin.time.TimeSource.Monotonic.markNow() }
-    val current = remember { HashMap<String, Slot>() }
-    val glides = remember { HashMap<String, Pair<Slot, Double>>() }
-    var now by remember { mutableStateOf(0.0) }
-    val targets = remember(groups) { slots(groups, zoom, HashMap(current)) }
-    val byId = remember(groups) { groups.flatten().associateBy { it.id } }
-    // A changed slot starts a glide from the old one.
-    val start = clock.elapsedNow().inWholeMilliseconds.toDouble()
-    targets.forEach { (id, slot) ->
-        val was = current[id]
-        if (was != null && (was.anchor != slot.anchor || was.sx != slot.sx || was.sy != slot.sy)) glides[id] = was to start
-        current[id] = slot
-    }
-    current.keys.retainAll(targets.keys)
-    glides.keys.retainAll(targets.keys)
-    if (glides.isNotEmpty()) {
-        LaunchedEffect(glides.keys.toSet()) {
-            while (glides.isNotEmpty()) withFrameMillis { now = clock.elapsedNow().inWholeMilliseconds.toDouble() }
-        }
-    }
-    val world = 512.0 * kotlin.math.exp(zoom * ln(2.0))
-    fun offset(m: MapMarker, slot: Slot): Pair<Double, Double> {
-        val anchor = byId[slot.anchor] ?: m
-        val (ax, ay) = mercatorOf(anchor.lat, anchor.lon)
-        val (ox, oy) = mercatorOf(m.lat, m.lon)
-        return (ax - ox) * world + slot.sx to (ay - oy) * world + slot.sy
-    }
-    val t = maxOf(now, start)
-    return groups.flatten().map { m ->
-        val slot = targets.getValue(m.id)
-        val (tx, ty) = offset(m, slot)
-        val glide = glides[m.id]
-        var f = glide?.let { ((t - it.second) / STACK_MILLIS).coerceIn(0.0, 1.0) } ?: 1.0
-        // A glide across more than a stack's width (the camera jumped, or the circle changed) isn't
-        // a glide: go straight there.
-        if (glide != null && f < 1.0) {
-            val (fx, fy) = offset(m, glide.first)
-            if (!fx.isFinite() || !fy.isFinite() || kotlin.math.hypot(tx - fx, ty - fy) > 150.0) f = 1.0
-        }
-        if (f >= 1.0) {
-            glides.remove(m.id)
-            StackedFace(m, tx, ty, slot.order, slot.ids, slot.anchor == m.id)
-        } else {
-            val (fx, fy) = offset(m, glide!!.first)
-            val e = 1 - (1 - f) * (1 - f) * (1 - f) // ease out
-            StackedFace(m, fx + (tx - fx) * e, fy + (ty - fy) * e, slot.order, slot.ids, slot.anchor == m.id)
-        }
-    }
 }
 
 /**
