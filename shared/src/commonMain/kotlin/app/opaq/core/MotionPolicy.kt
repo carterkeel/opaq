@@ -182,11 +182,11 @@ class MotionPolicy {
      * [SLEEP_AFTER_SECONDS], its last update said so, and nothing wants a fresh fix. It sends one
      * last update marked with [snapshot]'s `resting` first.
      */
-    fun shouldSleep(now: Long): Boolean {
+    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS): Boolean {
         val since = stillAt ?: return false
         if (activity != Activity.STILL || latest == null || lastPublishAt == null || lastPublishedMoving != false) return false
         if (refreshUntil?.let { now <= it } == true || motionHintAt?.let { now - it < HINT_SECONDS } == true) return false
-        return now - since >= SLEEP_AFTER_SECONDS
+        return now - since >= after
     }
 
     /** Publish on the next check, e.g. right after joining a circle, so nobody waits for the next interval. */
@@ -280,6 +280,9 @@ class MotionPolicy {
 
         /** A phone that can sleep (iOS) does so after being still this long (#170). */
         const val SLEEP_AFTER_SECONDS = 120L
+
+        /** Just after sharing (re)starts, e.g. iOS relaunching the app: sleep after this long, so iOS can't suspend it first. */
+        const val RELAUNCH_SLEEP_AFTER_SECONDS = 20L
 
         /** A drive becomes walking after this long at steady walking pace (#155). */
         const val WALK_TAKEOVER_SECONDS = 120L
