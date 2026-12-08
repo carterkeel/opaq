@@ -100,6 +100,17 @@ class QuietRunningTest {
     }
 
     @Test
+    fun relaunchedPhoneCanSleepSooner() {
+        val p = MotionPolicy()
+        p.add(still(now))
+        p.markPublished(now)
+        val soon = now + MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS
+        assertEquals(false, p.shouldSleep(soon - 1, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
+        assertEquals(true, p.shouldSleep(soon, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
+        assertEquals(false, p.shouldSleep(soon), "the usual wait is still two minutes")
+    }
+
+    @Test
     fun movingPhoneNeverSleeps() {
         val p = MotionPolicy()
         p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))

@@ -114,6 +114,13 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
      */
     private var sleeping = false
 
+    /**
+     * Until when (seconds) a phone that starts sharing, such as iOS relaunching Opaq in the background,
+     * sleeps after [MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS] of stillness rather than two minutes: a
+     * log showed iOS suspending a relaunched app for hours before it had ever gone to sleep.
+     */
+    private var relaunchUntil = 0L
+
     /** Not going back to sleep before this (seconds): a wake-up needs time for fresh fixes to say where the phone is. */
     private var awakeUntil = 0L
 
@@ -257,6 +264,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         setAccuracy(high = true)
         startBackgroundSession()
         sleeping = false
+        relaunchUntil = nowSeconds() + 2 * MotionPolicy.SLEEP_AFTER_SECONDS
         manager.startUpdatingLocation()
         if (CLLocationManager.significantLocationChangeMonitoringAvailable()) manager.startMonitoringSignificantLocationChanges()
         startActivityUpdates()
@@ -280,7 +288,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // No fixes for a while means the phone stopped: report it, don't keep saying "Driving".
                 policy.refresh(now)
                 adjustAccuracy()
-                val goingToSleep = !sleeping && canSleep && now >= awakeUntil && policy.shouldSleep(now)
+                val goingToSleep = !sleeping && canSleep && now >= awakeUntil && policy.shouldSleep(now, if (now < relaunchUntil) MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS else MotionPolicy.SLEEP_AFTER_SECONDS)
                 // An update that reached no relay is replaced as soon as one would get through, rather
                 // than at the next interval: the relays never saw the missed one.
                 if (!sleeping && (goingToSleep || policy.shouldPublish(now) || (missed && engine.canPublishNow()))) {
