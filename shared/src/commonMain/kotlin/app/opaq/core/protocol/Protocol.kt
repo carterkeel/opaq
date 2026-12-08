@@ -159,7 +159,14 @@ data class RemovedBody(
 /** A member tells the admin they left, so the admin can rotate the key without them. */
 @Serializable
 @SerialName("left")
-data class LeftBody(override val from: String, override val ts: Long, val circle: String) : Body()
+data class LeftBody(
+    override val from: String,
+    override val ts: Long,
+    val circle: String,
+    /** Who it's for (the admin) and the epoch it was sent under, so an old one can't be replayed later. */
+    val to: String? = null,
+    val epoch: Int? = null,
+) : Body()
 
 /**
  * Asking someone in [circle] for their location now (#149). The feature has been removed: this app

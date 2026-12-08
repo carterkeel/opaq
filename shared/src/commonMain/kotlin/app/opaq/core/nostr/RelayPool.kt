@@ -116,7 +116,7 @@ class RelayPool(
                     c.synced.update { it - id }
                     // A relay that just closed this subscription would close it again; it's asked
                     // again on the next change once the hold is over, or on reconnecting.
-                    if (c.mayRequest(id)) c.send(ClientMessages.req(id, filters))
+                    if (c.mayRequest(id)) c.request(id, filters)
                 }
             }
         }
@@ -132,6 +132,12 @@ class RelayPool(
     }
 
     override fun isSynced(subscriptionId: String): Boolean = live.value.any { it.isConnected && subscriptionId in it.synced.value }
+
+    override fun isSyncedEverywhere(subscriptionId: String): Boolean {
+        val connected = live.value.filter { it.isConnected && it.wasAsked(subscriptionId) }
+        return connected.any { subscriptionId in it.synced.value } &&
+            connected.all { subscriptionId in it.synced.value || it.askedLongAgo(subscriptionId) }
+    }
 
     override fun shutdown() {
         // Can't suspend here, so take the lock if it's free; otherwise close under it as soon as it is,
@@ -156,6 +162,8 @@ class RelayPool(
     }
 
     private inner class Connection(val url: String) {
+        /** What logs name this relay by: its host, never the full address or anything the relay said. */
+        private val host = RelayUrls.host(url)
         var job: Job? = null
         private val outbox = Channel<String>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -178,6 +186,18 @@ class RelayPool(
         @kotlin.concurrent.Volatile
         private var connectedAt = 0L
 
+        /** When each subscription was last asked for on this connection ([nowMillis]). */
+        private val asked = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+        fun wasAsked(id: String): Boolean = id in asked.value
+
+        fun askedLongAgo(id: String): Boolean = asked.value[id]?.let { nowMillis() - it >= SYNC_GRACE_MILLIS } ?: true
+
+        fun request(id: String, filters: List<Filter>) {
+            asked.update { it + (id to nowMillis()) }
+            send(ClientMessages.req(id, filters))
+        }
+
         fun mayRequest(id: String): Boolean = (heldSubs.value[id] ?: 0L) <= nowMillis()
 
         fun mayPublish(): Boolean = publishHeldUntil <= nowMillis()
@@ -198,7 +218,13 @@ class RelayPool(
                                 wake.tryReceive()
                                 setStatus(RelayStatus.CONNECTED)
                                 val subs = mutex.withLock { subscriptions }
-                                subs.forEach { (id, filters) -> if (mayRequest(id)) send(Frame.Text(ClientMessages.req(id, filters))) }
+                                asked.value = emptyMap()
+                                subs.forEach { (id, filters) ->
+                                    if (mayRequest(id)) {
+                                        asked.update { it + (id to nowMillis()) }
+                                        send(Frame.Text(ClientMessages.req(id, filters)))
+                                    }
+                                }
                                 val writer = launch { for (m in outbox) send(Frame.Text(m)) }
                                 try {
                                     for (frame in incoming) {
@@ -211,7 +237,7 @@ class RelayPool(
                         }
                     } catch (t: Throwable) {
                         if (!isActive) break
-                        log("relay $url: ${t.message}")
+                        log("relay $host: ${if (t is ConnectTimeout) "no answer" else "connection failed"}")
                     }
                     connected = false
                     synced.value = emptySet()
@@ -236,19 +262,19 @@ class RelayPool(
             when (val msg = RelayMessage.parse(text)) {
                 is RelayMessage.EventMsg -> onEvent(url, msg.event)
                 is RelayMessage.Ok -> if (!msg.accepted) {
-                    log("relay $url rejected ${msg.eventId.take(8)}: ${msg.message}")
+                    log("relay $host rejected an event")
                     RelayReplies.publishHoldMillis(msg.message)?.let { hold ->
                         publishHeldUntil = nowMillis() + hold
-                        log("relay $url: not sending it updates for ${hold / 60_000} min")
+                        log("relay $host: not sending it updates for ${hold / 60_000} min")
                     }
                 }
-                is RelayMessage.Notice -> log("relay $url notice: ${msg.message}")
+                is RelayMessage.Notice -> log("relay $host sent a notice")
                 is RelayMessage.Eose -> synced.update { it + msg.subscriptionId }
                 is RelayMessage.Closed -> {
                     synced.update { it - msg.subscriptionId }
                     val hold = RelayReplies.subscriptionHoldMillis(msg.message)
                     heldSubs.update { it + (msg.subscriptionId to nowMillis() + hold) }
-                    log("relay $url closed ${msg.subscriptionId}: ${msg.message} (not asking again for ${hold / 60_000} min)")
+                    log("relay $host closed a subscription (not asking again for ${hold / 60_000} min)")
                 }
                 else -> Unit
             }
@@ -282,6 +308,9 @@ class RelayPool(
          */
         fun nextBackoff(current: Long, othersConnected: Boolean): Long =
             (current * 2).coerceAtMost(if (othersConnected) MAX_BACKOFF_OTHERS_UP_MILLIS else MAX_BACKOFF_MILLIS)
+
+        /** How long a connected relay has to finish sending a subscription's stored events before it's no longer waited for. */
+        const val SYNC_GRACE_MILLIS = 15_000L
 
         /** A connection that lasted this long was healthy: the next retry starts from the short wait again. */
         const val STABLE_CONNECTION_MILLIS = 2 * 60_000L

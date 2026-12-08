@@ -57,7 +57,8 @@ object OpaqShortcuts {
             return if (OpaqIos.location.hasPermission) "Sharing your location again."
             else "Sharing is on, but Opaq doesn't have location access. Open Opaq to allow it."
         }
-        if (!s.sharing && minutes <= 0) return "Sharing is already paused."
+        // "Until I turn it back on" during a timed pause replaces it, so sharing doesn't start again on its own.
+        if (!s.sharing && minutes <= 0 && s.sharingResumeAt <= 0L) return "Sharing is already paused."
         val until = resumeAt(minutes)
         engine.setSharing(false, until)
         return if (until > 0) "Sharing paused until ${formatClock(until)}." else "Sharing paused until you turn it back on."
