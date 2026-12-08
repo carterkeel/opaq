@@ -10,17 +10,23 @@ enum class RelayStatus { CONNECTING, CONNECTED, DISCONNECTED }
  */
 interface RelayTransport {
     val status: StateFlow<Map<String, RelayStatus>>
-    suspend fun setRelays(urls: List<String>)
+
+    /**
+     * Connects to [urls], which get every subscription and every event, and to the [limited]
+     * relays, which get only the subscription ids listed for them and only events published to
+     * them by name ([publish]'s `alsoTo`). A relay in both is treated as one of [urls].
+     */
+    suspend fun setRelays(urls: List<String>, limited: Map<String, Set<String>> = emptyMap())
 
     /** Replaces all subscriptions. Keys are subscription ids. */
     suspend fun setSubscriptions(subs: Map<String, List<Filter>>)
 
     /**
-     * Sends an event to every relay. With [queueIfOffline] false, the event is dropped for relays
+     * Sends an event to every relay except limited ones, which get it only if named in [alsoTo]. With [queueIfOffline] false, the event is dropped for relays
      * that aren't connected right now rather than sent later (used for location updates, which must
      * never go out late under a key that may have been replaced in the meantime).
      */
-    suspend fun publish(event: Event, queueIfOffline: Boolean = true)
+    suspend fun publish(event: Event, queueIfOffline: Boolean = true, alsoTo: Collection<String> = emptyList())
 
     /**
      * True once at least one connected relay has finished sending what it stores for subscription

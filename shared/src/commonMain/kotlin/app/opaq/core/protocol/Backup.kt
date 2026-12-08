@@ -28,7 +28,7 @@ data class BackupData(
     val relays: List<String>,
     /** [AppState.relayDefaultsVersion]; missing in older backups, whose relay lists then get the newer defaults. */
     val relayDefaultsVersion: Int = 0,
-    val shareBattery: Boolean = false,
+    val shareBattery: Boolean = true,
     val showPhotos: Boolean = true,
     val circles: List<Circle>,
     val contacts: Map<String, Contact> = emptyMap(),
