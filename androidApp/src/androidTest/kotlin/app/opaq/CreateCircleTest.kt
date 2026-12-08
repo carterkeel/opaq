@@ -431,22 +431,25 @@ class CreateCircleTest {
         // Place alerts (#151): add one where the map is, see it listed, then delete it.
         waitFor("Place alerts").click()
         waitFor("Add a place").click()
+        // Adding a place is a few steps: name, then where it is, then when to alert.
+        val placeName = find(By.clazz("android.widget.EditText"), 20_000) ?: run { logScreen(); error("The new place screen didn't open") }
+        placeName.text = "Home"
+        device.pressBack() // close the keyboard
+        waitFor("Next").click()
+        waitFor("Where is it?")
         // Once this phone has shared a location, "Move to someone" on the map lists everyone (you
         // first), and picking one moves the place to them.
-        find(By.clazz("android.widget.EditText"), 20_000) ?: run { logScreen(); error("The new place screen didn't open") }
         find(By.text("Move to someone"), 5_000)?.let { move ->
             move.click()
             waitFor("Put it where someone is")
             waitFor("You").click()
             device.wait(Until.gone(By.text("Put it where someone is")), 10_000)
         }
-        val placeName = find(By.clazz("android.widget.EditText"), 10_000) ?: error("no place name field")
-        placeName.click()
-        placeName.text = "Home"
-        device.pressBack() // close the keyboard
         Thread.sleep(2_000) // let the map load
         shot("place-new")
-        waitFor("Add place").click() // pinned under the settings, no scrolling needed
+        waitFor("Next").click()
+        waitFor("Alert me when someone")
+        waitFor("Add place").click() // the last step saves
         waitFor("Add a place")
         waitFor("Home")
         shot("places")

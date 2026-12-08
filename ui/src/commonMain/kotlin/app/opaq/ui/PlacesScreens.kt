@@ -1,5 +1,11 @@
 package app.opaq.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.HorizontalDivider
@@ -134,9 +140,9 @@ private fun radiusOf(slider: Float): Double {
 }
 
 /**
- * Adding or changing one alert area (#151). The map stays put at the top while the settings
- * scroll under it, so moving the map never scrolls the screen. While the keyboard is open it
- * slides away, leaving the name field and the button above the keyboard.
+ * Adding or changing one alert area (#151), one step at a time: name, location (map, radius and
+ * "Move to someone"), which circles (only with two or more) and when to alert. Editing goes through
+ * the same steps already filled in, and any step can be opened from the bar at the top.
  */
 @Composable
 fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions, onBack: () -> Unit) {
@@ -191,120 +197,137 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         }
     }
 
+    // The steps, in order. With one circle there's nothing to pick, so that step is left out.
+    val steps = remember(state.circles.size) {
+        PlaceStep.entries.filter { it != PlaceStep.CIRCLE || state.circles.size > 1 }
+    }
+    var stepIndex by remember { mutableIntStateOf(0) }
+    val step = steps[stepIndex.coerceIn(0, steps.lastIndex)]
+    val last = stepIndex >= steps.lastIndex
+    val stepDone = when (step) {
+        PlaceStep.NAME -> name.isNotBlank()
+        PlaceStep.ALERTS -> onArrive || onLeave
+        else -> true
+    }
+    val focus = LocalFocusManager.current
+    fun next() {
+        focus.clearFocus()
+        if (stepDone && !last) stepIndex++
+    }
+    fun back() {
+        focus.clearFocus()
+        if (stepIndex > 0) stepIndex-- else leave()
+    }
+    // Back (the arrow or the phone's own) goes a step back first, then leaves.
+    PlatformBackHandler(enabled = stepIndex > 0 && !saving) { back() }
+    fun save() {
+        saving = true
+        actions.savePlace(current, done = onBack, failed = { saving = false })
+    }
+
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (existing == null) "New place" else "Edit place", leave) {
+        TopBar(if (existing == null) "New place" else "Edit place", { back() }) {
             if (existing != null) {
                 IconButton(onClick = { confirmDelete = true }) {
                     Icon(AppIcons.Delete, contentDescription = "Delete place", tint = MaterialTheme.colorScheme.error)
                 }
             }
         }
-        val canStart = starts.any { !it.approximate }
-        // While the keyboard is open (typing the name), the map slides up under the top bar, so the
-        // name field and the button stay in sight above the keyboard. It stays on the screen while
-        // hidden, so the map doesn't reload or lose its place.
-        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        val shown by animateFloatAsState(if (keyboardOpen) 0f else 1f, tween(250), label = "map shown")
-        Box(
-            Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)
-                .height(300.dp).then(Gutter).clip(RoundedCornerShape(MAP_CORNER)),
-        ) {
-            PlacePickerMap(
-                at.first, at.second, radius, state.darkMap,
-                onPick = { lat, lon -> at = lat to lon; picked = null },
-                modifier = Modifier.fillMaxSize(),
-                jump = jump,
-            )
-            // Tapping the map sets the place; this puts it where someone in your circles is.
-            if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET)) { showAll = true }
-        }
-        val scroll = rememberScrollState()
-        val ground = MaterialTheme.colorScheme.background
-        val focus = LocalFocusManager.current
-        // Once the map has slid away, show the settings from the top, the name field's label
-        // included: keeping the field in sight while the gap was still small leaves them scrolled.
-        LaunchedEffect(keyboardOpen) {
-            if (keyboardOpen) {
-                snapshotFlow { shown }.first { it == 0f }
-                scroll.animateScrollTo(0)
-            }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-        Column(
-            // Room above the name field for its label, which sits on the field's top edge.
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 18.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(40) },
-                label = { Text("Name") },
-                placeholder = { Text("Home") },
-                singleLine = true,
-                // Done closes the keyboard, bringing the map back. Clearing focus as well stops iOS
-                // offering "Select All" once the keyboard has gone.
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Gutter.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-            CenteredHeading("Radius · ${Format.radius(radius)}")
-            RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
-
-            // With one circle, "all your circles" and that circle are the same people, so there's
-            // nothing to pick.
-            if (state.circles.size > 1) {
-                Spacer(Modifier.height(8.dp))
-                val choices = listOf<Pair<String?, String>>(null to "Everyone in all your circles") + state.circles.map { it.id to "Only ${it.name}" }
-                WatchDropdown(choices, circleId) { circleId = it }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            CenteredHeading("Alert me when someone")
-            val choice = when {
-                !enabled -> AlertWhen.OFF
-                onArrive && onLeave -> AlertWhen.BOTH
-                onLeave -> AlertWhen.LEAVES
-                else -> AlertWhen.ARRIVES
-            }
-            // Off (kept, but no alerts and hidden from the map) only for a place that's already saved.
-            val options = if (existing != null) AlertWhen.entries else AlertWhen.entries - AlertWhen.OFF
-            AlertWhenPicker(choice, options) { pick ->
-                when (pick) {
-                    AlertWhen.ARRIVES -> { onArrive = true; onLeave = false; enabled = true }
-                    AlertWhen.LEAVES -> { onArrive = false; onLeave = true; enabled = true }
-                    AlertWhen.BOTH -> { onArrive = true; onLeave = true; enabled = true }
-                    AlertWhen.OFF -> enabled = false
+        // Editing, every step is already filled in, so any of them can be opened straight away.
+        StepBar(steps, stepIndex, onJump = if (existing != null) { i -> focus.clearFocus(); if (name.isNotBlank()) stepIndex = i } else null)
+        AnimatedContent(
+            targetState = stepIndex,
+            transitionSpec = {
+                val forward = targetState > initialState
+                slideInHorizontally(tween(250)) { if (forward) it else -it } togetherWith
+                    slideOutHorizontally(tween(250)) { if (forward) -it else it }
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+            label = "place step",
+        ) { index ->
+            when (steps[index.coerceIn(0, steps.lastIndex)]) {
+                PlaceStep.NAME -> Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                    StepTitle("What's this place called?")
+                    val field = remember { FocusRequester() }
+                    // A new place starts with the keyboard up; an existing one just shows its name.
+                    LaunchedEffect(Unit) { if (existing == null) runCatching { field.requestFocus() } }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(40) },
+                        label = { Text("Name") },
+                        placeholder = { Text("Home") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { next() }),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Gutter.fillMaxWidth().padding(top = 8.dp).focusRequester(field),
+                    )
+                }
+                PlaceStep.LOCATION -> Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                    StepTitle("Where is it?")
+                    Caption("Tap the map to put the place there.", Gutter.padding(bottom = 12.dp))
+                    val canStart = starts.any { !it.approximate }
+                    Box(Modifier.fillMaxWidth().weight(1f).then(Gutter).clip(RoundedCornerShape(MAP_CORNER))) {
+                        PlacePickerMap(
+                            at.first, at.second, radius, state.darkMap,
+                            onPick = { lat, lon -> at = lat to lon; picked = null },
+                            modifier = Modifier.fillMaxSize(),
+                            jump = jump,
+                        )
+                        if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET)) { showAll = true }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    CenteredHeading("Radius · ${Format.radius(radius)}")
+                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                }
+                PlaceStep.CIRCLE -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                    StepTitle("Who should it watch?")
+                    ChoiceRow("Everyone in all your circles", icon = AppIcons.People, selected = circleId == null, onClick = { circleId = null })
+                    state.circles.forEach { c ->
+                        ChoiceRow("Only ${c.name}", icon = AppIcons.Circles, selected = circleId == c.id, onClick = { circleId = c.id })
+                    }
+                }
+                PlaceStep.ALERTS -> Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                    StepTitle("Alert me when someone")
+                    val choice = when {
+                        !enabled -> AlertWhen.OFF
+                        onArrive && onLeave -> AlertWhen.BOTH
+                        onLeave -> AlertWhen.LEAVES
+                        else -> AlertWhen.ARRIVES
+                    }
+                    // Off (kept, but no alerts and hidden from the map) only for a place that's already saved.
+                    val options = if (existing != null) AlertWhen.entries else AlertWhen.entries - AlertWhen.OFF
+                    AlertWhenPicker(choice, options) { pick ->
+                        when (pick) {
+                            AlertWhen.ARRIVES -> { onArrive = true; onLeave = false; enabled = true }
+                            AlertWhen.LEAVES -> { onArrive = false; onLeave = true; enabled = true }
+                            AlertWhen.BOTH -> { onArrive = true; onLeave = true; enabled = true }
+                            AlertWhen.OFF -> enabled = false
+                        }
+                    }
+                    Caption(
+                        when (choice) {
+                            AlertWhen.ARRIVES -> "You'll be told when someone gets to ${name.ifBlank { "this place" }}."
+                            AlertWhen.LEAVES -> "You'll be told when someone leaves ${name.ifBlank { "this place" }}."
+                            AlertWhen.BOTH -> "You'll be told when someone gets to or leaves ${name.ifBlank { "this place" }}."
+                            AlertWhen.OFF -> "No alerts, and it's hidden from the map. It stays saved."
+                        },
+                        Gutter.padding(top = 12.dp),
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
-        Box(
-            Modifier.fillMaxWidth().height(20.dp)
-                .graphicsLayer { alpha = (scroll.value / 40f).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
-        )
-        // The same fade at the bottom, above the button, while there's more to scroll to.
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
-                .graphicsLayer { alpha = ((scroll.maxValue - scroll.value) / 40f).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))),
-        )
+        // Back and Next (Save on the last step), side by side on the gutter.
+        Row(Gutter.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (stepIndex > 0) TonalButton("Back", { back() }, Modifier.weight(1f))
+            PrimaryButton(
+                when { !last -> "Next"; existing == null -> "Add place"; else -> "Save" },
+                onClick = { if (last) save() else next() },
+                modifier = Modifier.weight(1f),
+                enabled = !saving && stepDone && (!last || (name.isNotBlank() && (onArrive || onLeave))),
+            )
         }
-        // Always in reach, however far the settings are scrolled.
-        PrimaryButton(
-            if (existing == null) "Add place" else "Save",
-            onClick = {
-                saving = true
-                actions.savePlace(
-                    Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled),
-                    done = onBack,
-                    failed = { saving = false },
-                )
-            },
-            modifier = Gutter.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
-            enabled = !saving && name.isNotBlank() && (onArrive || onLeave),
-        )
     }
 
     if (showAll) PlacePeopleSheet(starts, me, picked, onPick = { showAll = false; pick(it) }, onDismiss = { showAll = false })
@@ -331,16 +354,6 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             onDismiss = { confirmDelete = false },
         )
     }
-}
-
-/**
- * Shows the bottom [fraction] of what it wraps (1 all of it, 0 none), the rest slid up out of
- * sight and clipped. What's inside keeps its size, so a map in it isn't resized at every step.
- */
-private fun Modifier.foldUp(fraction: () -> Float): Modifier = clipToBounds().layout { measurable, constraints ->
-    val content = measurable.measure(constraints.copy(minHeight = 0))
-    val height = (content.height * fraction().coerceIn(0f, 1f)).roundToInt()
-    layout(content.width, height) { content.place(0, height - content.height) }
 }
 
 /**
@@ -426,66 +439,44 @@ private fun RadiusSlider(value: Float, onChange: (Float) -> Unit) {
     )
 }
 
+/** The place editor's steps, in order. */
+private enum class PlaceStep(val label: String) { NAME("Name"), LOCATION("Location"), CIRCLE("Circles"), ALERTS("Alerts") }
+
 /**
- * Which circles a place watches, as one field that opens into the list of choices: the chevron
- * turns, the list grows in under the current choice, and picking one closes it.
+ * Where you are in the place editor: one rounded bar per step, filled up to this one, and "Step 2
+ * of 4 · Location" under it. [onJump], when given, lets a step be opened by tapping its bar.
  */
 @Composable
-private fun WatchDropdown(choices: List<Pair<String?, String>>, selected: String?, onPick: (String?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val turn by animateFloatAsState(if (open) 180f else 0f, choiceSpring(), label = "watch chevron")
-    val shape = RoundedCornerShape(14.dp)
-    val current = choices.firstOrNull { it.first == selected }?.second ?: choices.first().second
-    Column(
-        Gutter.fillMaxWidth().clip(shape)
-            .border(1.dp, if (open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.DropdownList) { open = !open }
-                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Watch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(current, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(
-                AppIcons.ChevronDown,
-                contentDescription = if (open) "Close" else "Choose circles",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer { rotationZ = turn },
-            )
-        }
-        AnimatedVisibility(
-            open,
-            enter = expandVertically(choiceSpring()) + fadeIn(),
-            exit = shrinkVertically(choiceSpring()) + fadeOut(),
-        ) {
-            Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                choices.forEach { (id, label) ->
-                    val on = id == selected
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .selectable(selected = on, role = Role.RadioButton) { onPick(id); open = false }
-                            .padding(start = 16.dp, end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(if (id == null) AppIcons.People else AppIcons.Circles, contentDescription = null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp),
-                        )
-                        SelectedCheck(on)
-                    }
+private fun StepBar(steps: List<PlaceStep>, current: Int, onJump: ((Int) -> Unit)?) {
+    Column(Gutter.fillMaxWidth().padding(bottom = 4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            steps.forEachIndexed { i, s ->
+                val fill by animateColorAsState(
+                    if (i <= current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    tween(250),
+                    label = "step bar",
+                )
+                Box(
+                    Modifier.weight(1f)
+                        .then(if (onJump != null) Modifier.clip(CircleShape).clickable(role = Role.Tab, onClickLabel = s.label) { onJump(i) } else Modifier)
+                        .padding(vertical = 8.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(fill))
                 }
             }
         }
+        Text(
+            "Step ${current + 1} of ${steps.size} · ${steps[current].label}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
+
+/** The question a step asks, at the top of it. */
+@Composable
+private fun StepTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Gutter.padding(top = 8.dp, bottom = 12.dp))
 }
 
 /** When a place alerts: the one choice on the place screen, in place of separate switches. */
