@@ -1,0 +1,9 @@
+// Copy this file to Local.xcconfig (git ignores it) and set your own values. They apply to the
+// iPhone app, the Control Center extension and the Apple Watch app together. After changing
+// them, build again (no need to run xcodegen).
+
+// An app id of your own: the one Opaq ships with is registered to its owner's team.
+OPAQ_APP_ID = com.yourname.opaq
+
+// Your team ID: Xcode → Settings → Accounts → select your account → Team ID (free accounts work).
+DEVELOPMENT_TEAM = ABCDE12345
