@@ -165,3 +165,29 @@ fun OpaqTheme(mode: String = THEME_SYSTEM, content: @Composable () -> Unit) {
 /** The "verified" green, readable in both themes. */
 @Composable
 fun verifiedGreen(): Color = if (LocalDarkTheme.current) Palette.GreenDark else Palette.Green
+
+/**
+ * People on the map (#146). Someone on their own is a [SINGLE_FACE] face on a small white pointer.
+ * People whose pins would overlap form a group: faces from [MIN_FACE] to [MAX_FACE] across (larger
+ * for whoever moved more recently), [GAP] apart, on one white backdrop [MARGIN] round each face
+ * that tapers into a pointer [GROUP_TAIL] long, whose tip is the group's middle.
+ */
+object MapPins {
+    const val SINGLE_FACE = 40f
+    const val MIN_FACE = 24f
+    const val MAX_FACE = 56f
+    const val GAP = 4f
+    const val MARGIN = 5f
+
+    /** How far each pointer shows below its face or backdrop, and how wide it is at its base. */
+    const val SINGLE_TAIL = 16f
+    const val GROUP_TAIL = 18f
+    const val SINGLE_ARROW = 26f
+    const val GROUP_ARROW = 32f
+
+    /** How far a pointer's base reaches up inside the shape above it, so the two join with no gap. */
+    const val ARROW_INSET = 14f
+
+    /** Roughly how long a face takes to glide into or out of a group, in ms. */
+    const val SETTLE_MILLIS = 420
+}
