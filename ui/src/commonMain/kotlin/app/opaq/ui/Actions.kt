@@ -131,7 +131,6 @@ class Actions(
     fun removeMember(circleId: String, pubkey: String) = launchAction { engine.removeMember(circleId, pubkey) }
     fun leaveCircle(circleId: String) = launchAction { engine.leaveCircle(circleId) }
     fun deleteCircle(circleId: String) = launchAction { engine.deleteCircle(circleId) }
-    fun setManager(circleId: String, pubkey: String, manager: Boolean) = launchAction { engine.setManager(circleId, pubkey, manager) }
     fun transferAdmin(circleId: String, pubkey: String) = launchAction { engine.transferAdmin(circleId, pubkey) }
 
     /** Reads unreadable saved state again; [onDone] runs either way. */
