@@ -101,7 +101,7 @@ object NightMap {
     private fun nightGround(c: Rgba): Rgba {
         val h = c.toHsl()
         val tinted = h.s >= 0.12
-        return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.38 else LAND.s * 0.7, 0.185 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
+        return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.3 else LAND.s * 0.7, 0.185 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
     }
 
     /** Labels: dark text turns light (black becomes nearly white), coloured text keeps its hue. */
