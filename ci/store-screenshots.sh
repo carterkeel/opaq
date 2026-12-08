@@ -132,6 +132,7 @@ for config in "${configs[@]}"; do
     adb exec-out cat /sdcard/Download/opaq-zoom.mp4 > store-screens/opaq-zoom.mp4
     start=$(tr -d '\r' < video-start.txt)
     adb logcat -d -v epoch -s OpaqStore:I | awk -v s="$start" '/mark / { printf "%.1f %s\n", $1 - s, $NF }' > store-screens/video-marks.txt
+    adb logcat -d -v epoch | grep OpaqPan | awk -v s="$start" '{ $1 = sprintf("%.1f", $1 - s); print }' | tail -400 > store-screens/pan-log.txt || true
   elif [ "$shots" = setup ]; then
     demo notifications -e visible false
     run setup -e prefix "$prefix" || status=1

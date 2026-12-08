@@ -628,6 +628,20 @@ class StoreScreenshots {
             device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4 + 80, 6)
         }
         step("zoom out to finish", 2_000) { map.pinchClose(0.8f, 600) }
+        // Out to the whole world, then pan east and back, so the people go off screen to the west (#146).
+        repeat(4) { step("world out $it", 800) { map.pinchClose(0.9f, 500) } }
+        repeat(4) {
+            step("pan east $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() + b.width() / 4, b.top + h / 4, b.centerX() - b.width() / 4, b.top + h / 4, 60)
+            }
+        }
+        repeat(4) {
+            step("pan west $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4, 60)
+            }
+        }
         val info = device.executeShellCommand("dumpsys gfxinfo $pkg")
         val lines = info.lines().filter { l -> listOf("Total frames rendered", "Janky frames", "50th percentile", "90th percentile", "95th percentile", "99th percentile").any { l.trim().startsWith(it) } }
         report.append("map: ${map.className} ${map.visibleBounds}\n").append(lines.joinToString("\n") { it.trim() }).append("\n")

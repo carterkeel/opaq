@@ -810,10 +810,12 @@ internal class FlatProjection(private val screenOf: (Position) -> DpOffset?) {
     private var centre: DpOffset? = null
 
     fun at(cam: CameraPosition, m: MapMarker): DpOffset? {
+        if (cam != camera) println("OpaqPan pitch=${cam.pitch} bearing=${cam.bearing} zoom=${cam.zoom}")
         if (cam.pitch != 0.0 || cam.bearing != 0.0) return null
         if (cam != camera) {
             camera = cam
             centre = runCatching { screenOf(cam.center) }.getOrNull()
+            println("OpaqPan centre=$centre")
         }
         val c = centre ?: return null
         val (dx, dy) = app.opaq.core.Grouping.offsetFrom(cam.center.latitude, cam.center.longitude, m.lat, m.lon, cam.zoom)
