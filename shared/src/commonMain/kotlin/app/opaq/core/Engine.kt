@@ -812,6 +812,7 @@ class Engine(
         checkReady()
         require(invite.e > now()) { "This invite has expired" }
         require(invite.k != myPubkey) { "This is your own invite" }
+        require(invite.v >= 2) { "This invite is from an older version of Opaq. Ask for a new one." }
         // Only public relays: an invite can't point this phone at the local network.
         val extra = invite.r.mapNotNull { RelayUrls.clean(it) }.filter { it !in state.value.relays && RelayUrls.isPublic(it) }.take(4)
         if (keepRelays && extra.isNotEmpty()) requireAuthorized() // changing relays needs the PIN
@@ -954,7 +955,7 @@ class Engine(
     suspend fun leaveCircle(circleId: String) {
         val circle = state.value.circles.firstOrNull { it.id == circleId } ?: return
         require(circle.adminPubkey != myPubkey || circle.members.size <= 1) { "Make someone else the admin first, or delete the circle" }
-        if (circle.adminPubkey != myPubkey) sendDirect(circle, circle.adminPubkey, LeftBody(myPubkey, now(), circleId))
+        if (circle.adminPubkey != myPubkey) sendDirect(circle, circle.adminPubkey, LeftBody(myPubkey, now(), circleId, to = circle.adminPubkey, epoch = circle.epoch))
         forgetCircle(circleId)
     }
 
@@ -1135,7 +1136,7 @@ class Engine(
     /** Resends rosters that haven't been acknowledged, backing off, for up to two weeks. */
     private suspend fun retryRosters() {
         val t = now()
-        state.value.circles.filter { it.version >= 2 && it.pendingAcks.isNotEmpty() && canInvite(it) }.forEach { c ->
+        state.value.circles.filter { it.version >= 2 && it.confirmed && it.pendingAcks.isNotEmpty() && canInvite(it) }.forEach { c ->
             val memberKeys = c.members.map { it.pubkey }.toSet()
             val due = c.pendingAcks.filter { p ->
                 p.pubkey in memberKeys && p.pubkey != myPubkey && p.epoch == c.epoch && t - p.firstSentAt < RETRY_WINDOW_SECONDS && t - p.lastSentAt >= retryDelay(p.attempts)
@@ -1181,7 +1182,8 @@ class Engine(
     /** Admin: upgrade v1 circles, rotate weekly, publish heartbeats and closed notices. */
     private suspend fun adminDuties() {
         val t = now()
-        state.value.circles.filter { it.adminPubkey == myPubkey && !it.stale }.forEach { c ->
+        // Nothing is done for a circle this phone hasn't started sharing with yet.
+        state.value.circles.filter { it.adminPubkey == myPubkey && !it.stale && it.confirmed }.forEach { c ->
             val current = state.value.circles.firstOrNull { it.id == c.id } ?: return@forEach
             when {
                 current.version < 2 -> rotate(current, current.members)
@@ -1192,7 +1194,7 @@ class Engine(
         }
         // Repeat "closed" notices daily for recent epochs, so a phone that was off still hears it.
         val d = CircleCrypto.day(t)
-        state.value.circles.filter { it.adminPubkey == myPubkey }.forEach { c ->
+        state.value.circles.filter { it.adminPubkey == myPubkey && it.confirmed }.forEach { c ->
             val due = c.oldControls.filter { it.until > t && it.closedPublishedDay != d }
             if (due.isEmpty()) return@forEach
             val handover = handoverSigner(c)
@@ -1219,7 +1221,9 @@ class Engine(
         c.stale -> ShareStatus.KEY_REPLACED
         c.version < 2 || c.adminPubkey == myPubkey -> ShareStatus.OK
         now() - c.heartbeatAt > HEARTBEAT_MAX_AGE_SECONDS -> ShareStatus.ADMIN_AWAY
-        !pool.isSynced(SUB_CONTROL) -> ShareStatus.CHECKING
+        // Every connected relay, not just the quickest: an empty relay answering first mustn't
+        // let this phone publish before a slower one delivers a "closed" notice.
+        !pool.isSyncedEverywhere(SUB_CONTROL) -> ShareStatus.CHECKING
         else -> ShareStatus.OK
     }
 
@@ -1261,7 +1265,7 @@ class Engine(
                 val until = now() + RETRY_WINDOW_SECONDS
                 update { s -> s.copy(circles = s.circles.map { if (it.id == c.id) it.copy(handoverSecretHex = old.secret.toHex(), handoverUntil = until) else it }) }
             } else {
-                sendDirect(c, c.adminPubkey, LeftBody(old.publicHex, now(), c.id), signer = old)
+                sendDirect(c, c.adminPubkey, LeftBody(old.publicHex, now(), c.id, to = c.adminPubkey, epoch = c.epoch), signer = old)
                 forgetCircle(c.id)
             }
         }
@@ -1450,7 +1454,7 @@ class Engine(
                 all.forEach { (url, status) ->
                     if (loggedRelays[url] != status) {
                         loggedRelays[url] = status
-                        diagnostic("relay ${url.substringAfter("://").substringBefore('/')}: ${status.name.lowercase()}")
+                        diagnostic("relay ${RelayUrls.host(url)}: ${status.name.lowercase()}")
                     }
                 }
             }
@@ -1911,6 +1915,8 @@ class Engine(
     private suspend fun onRoster(from: String, ts: Long, received: RosterCircle, v2Body: Boolean) {
         // A v2 roster must arrive as a v2 message (and v1 as v1), so neither can be misread as the other.
         if ((received.v >= 2) != v2Body) return
+        // Circles only move forward: a v1 roster can't start a circle (joining) or take one back from v2.
+        if (received.v < 2) return
         val s = state.value
         val existing = s.circles.firstOrNull { it.id == received.id }
         val pending = s.pendingJoins.firstOrNull { it.circleId == received.id }
@@ -1925,8 +1931,9 @@ class Engine(
             // Managers can only add people under the current key.
             existing != null && from in existing.managers -> sameEpochKey && received.admin == existing.adminPubkey
             existing != null -> false
-            // Joining: the roster must come from whoever invited us (the admin or a manager).
-            pending != null -> from == pending.inviterPubkey
+            // Joining: the roster must come from whoever invited us (the admin or a manager), and can't
+            // make us the admin: that role is only ever handed over by the admin, once we're in.
+            pending != null -> from == pending.inviterPubkey && received.admin != myPubkey
             else -> false
         }
         if (!trusted) return
@@ -2060,6 +2067,11 @@ class Engine(
         // A "left" signed by our own key (another copy of this identity, or a replay) can't remove
         // the admin: the admin hands over the role or deletes the circle instead.
         if (body.from == myPubkey) return
+        // It must be addressed to us, for the current key (or the one just replaced, for someone
+        // who left during a rotation): an old one kept from before a handover or a rejoin is a replay.
+        if (body.to != myPubkey) return
+        val epochOk = body.epoch == circle.epoch || (body.epoch != null && body.epoch == circle.previousEpoch && (circle.previousValidUntil ?: 0) > now())
+        if (!epochOk) return
         // An old "left" from before they were let back in is a replay.
         val joinedAt = circle.history.lastOrNull { it.change == MembershipChange.JOINED && it.pubkey == body.from }?.at
         if (joinedAt != null && body.ts < joinedAt - MAX_CLOCK_SKEW_SECONDS) return

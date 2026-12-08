@@ -12,7 +12,10 @@ import app.opaq.core.nostr.Kinds
 import app.opaq.core.protocol.Body
 import app.opaq.core.protocol.CircleCrypto
 import app.opaq.core.protocol.DirectMessages
+import app.opaq.core.protocol.InviteData
 import app.opaq.core.protocol.InviteLinks
+import app.opaq.core.protocol.LeftBody
+import app.opaq.core.protocol.RosterBody
 import app.opaq.core.protocol.JoinRequestBody
 import app.opaq.core.protocol.LocationBody
 import app.opaq.core.protocol.LocationRequestBody
@@ -367,5 +370,74 @@ class ModifiedAppTest {
         val profile = a.engine.state.value.profiles[b.me]!!
         assertEquals("Ben2", profile.name, "check: the profile arrived")
         assertNull(profile.photo, "Ana's phone kept a photo that isn't a JPEG and will hand it to the image decoder")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Protocol versions, joining rosters and leave notices
+    // ---------------------------------------------------------------------------------------------
+
+    /** Mallory's invite, accepted by [joiner]; returns the invite. */
+    private suspend fun malloryInvite(mallory: KeyPair, joiner: Phone, circleId: String): InviteData {
+        val invite = InviteLinks.signed(mallory, InviteData(k = mallory.publicHex, n = "Mallory", r = emptyList(), c = circleId, cn = "Trap", s = "ab".repeat(16), e = clock + 3600))
+        joiner.engine.acceptInvite(invite, codesMatch = true)
+        net.flush()
+        return invite
+    }
+
+    private suspend fun sendToJoin(mallory: KeyPair, joiner: Phone, invite: InviteData, body: Body) {
+        net.client { _, _ -> }.publish(DirectMessages.seal(mallory, joiner.me, body, clock, InviteLinks.inbox(invite.s)))
+        net.flush()
+    }
+
+    @Test
+    fun anInviterCantStartACircleOnV1OrMakeTheJoinerItsAdmin() = runTest {
+        val ben = Phone("Ben")
+        val mallory = KeyPair.generate()
+        val id = "c".repeat(32)
+        val invite = malloryInvite(mallory, ben, id)
+        val members = listOf(Member(mallory.publicHex, "Mallory"), Member(ben.me, "Ben"))
+        val key = KeyPair.generate().secret.toHex()
+        val ctl = KeyPair.generate().secret.toHex()
+        val day = CircleCrypto.day(clock)
+
+        clock += 1
+        sendToJoin(mallory, ben, invite, RosterBody(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, mallory.publicHex, members)))
+        assertNull(ben.circle(id), "a v1 roster doesn't start a circle")
+
+        clock += 1
+        sendToJoin(mallory, ben, invite, Roster2Body(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, ben.me, members, v = 2, day = day, ctl = ctl)))
+        assertNull(ben.circle(id), "a joining roster can't make the joiner the admin")
+
+        // Check: a proper roster from the inviter is taken.
+        clock += 1
+        sendToJoin(mallory, ben, invite, Roster2Body(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, mallory.publicHex, members, v = 2, day = day, ctl = ctl)))
+        assertNotNull(ben.circle(id))
+        assertEquals(mallory.publicHex, ben.circle(id)!!.adminPubkey)
+    }
+
+    @Test
+    fun anAdminCantTakeAV2CircleBackToV1() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        val c = a.circle(id)!!
+        clock += 1
+        val v1 = RosterCircle(c.id, c.name, KeyPair.generate().secret.toHex(), c.epoch + 1, a.me, c.members)
+        deliver(a, b, id, RosterBody(a.me, clock, v1))
+        assertEquals(2, b.circle(id)!!.version)
+        assertEquals(c.epoch, b.circle(id)!!.epoch, "the v1 roster was ignored")
+    }
+
+    @Test
+    fun anOldOrUnaddressedLeaveNoticeDoesNotRemoveAnyone() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        val epoch = a.circle(id)!!.epoch
+        clock += 60
+        deliver(b, a, id, LeftBody(b.me, clock, id))
+        assertTrue(a.circle(id)!!.members.any { it.pubkey == b.me }, "a notice naming no recipient or key is ignored")
+        deliver(b, a, id, LeftBody(b.me, clock, id, to = a.me, epoch = epoch - 1))
+        assertTrue(a.circle(id)!!.members.any { it.pubkey == b.me }, "a notice for an older key is ignored")
+        deliver(b, a, id, LeftBody(b.me, clock, id, to = a.me, epoch = epoch))
+        assertTrue(a.circle(id)!!.members.none { it.pubkey == b.me }, "check: a current one removes them")
     }
 }

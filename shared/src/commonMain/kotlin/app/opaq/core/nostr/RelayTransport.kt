@@ -34,6 +34,13 @@ interface RelayTransport {
      */
     fun isSynced(subscriptionId: String): Boolean
 
+    /**
+     * Like [isSynced], but every connected relay must have finished sending what it stores for
+     * [subscriptionId], except one that has had [RelayPool.SYNC_GRACE_MILLIS] to do so and hasn't
+     * (it's slow or broken, and can't hold sharing up for good).
+     */
+    fun isSyncedEverywhere(subscriptionId: String): Boolean = isSynced(subscriptionId)
+
     fun shutdown()
 
     /** The network came back: relays waiting to reconnect try again now instead of after their backoff. */

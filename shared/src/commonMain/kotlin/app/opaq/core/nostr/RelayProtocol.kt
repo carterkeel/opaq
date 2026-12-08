@@ -84,6 +84,12 @@ object RelayUrls {
 
     private val localHosts = setOf("localhost", "127.0.0.1", "[::1]", "10.0.2.2")
 
+    /** Just the host name of a relay address, for logs. */
+    fun host(url: String): String =
+        url.trim().substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+            .let { h -> if (h.startsWith("[")) h.substringBefore(']') + "]" else h.substringBefore(':') }
+            .substringAfter('@')
+
     /** Normalises a typed address: trims it and drops a trailing slash. Null if it isn't allowed. */
     fun clean(url: String): String? = url.trim().removeSuffix("/").takeIf { isAllowed(it) }
 
