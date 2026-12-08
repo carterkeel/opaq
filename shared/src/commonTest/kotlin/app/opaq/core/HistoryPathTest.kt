@@ -170,4 +170,23 @@ class HistoryPathTest {
         assertTrue(route.any { meters(it, at(200.0, 0.0)) < 1.0 }, "turns at the junction")
         assertEquals(null, RoadRoute.find(at(10.0, 2.0), at(500.0, 500.0), listOf(a, b), 20.0, 1000.0))
     }
+
+    @Test
+    fun aTurnGoesThroughTheJunctionNotAcrossTheBlock() {
+        // Driving south down one street, then east along another, with a fix every 60 m or so:
+        // the last fix before the corner and the first after it are on different streets.
+        val southbound = MapRoad(listOf(at(0.0, 400.0), at(0.0, 0.0), at(0.0, -200.0)))
+        val eastbound = MapRoad(listOf(at(-200.0, 0.0), at(0.0, 0.0), at(400.0, 0.0)))
+        val drive = listOf(
+            point(0, 2.0, 300.0, Activity.DRIVING), point(5, -3.0, 220.0, Activity.DRIVING), point(10, 4.0, 140.0, Activity.DRIVING),
+            point(15, -2.0, 60.0, Activity.DRIVING), point(20, 60.0, 5.0, Activity.DRIVING), point(25, 140.0, -4.0, Activity.DRIVING),
+            point(30, 220.0, 3.0, Activity.DRIVING),
+        )
+        val runs = HistoryPath.draw(drive, Activity.DRIVING, PathMap(listOf(southbound, eastbound)))
+        assertEquals(1, runs.size)
+        val line = runs[0].points
+        val corner = line.minOf { meters(it, at(0.0, 0.0)) }
+        assertTrue(corner < 3.0, "the turn should go through the junction, came within $corner m")
+        line.forEach { p -> assertTrue(offLine(p, listOf(at(0.0, 400.0), at(0.0, 0.0), at(400.0, 0.0))) < 3.0, "the line keeps to the streets") }
+    }
 }

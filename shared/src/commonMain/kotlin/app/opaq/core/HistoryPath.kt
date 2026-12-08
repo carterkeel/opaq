@@ -38,8 +38,10 @@ class PathMap(
  * 4. **Fill gaps.** A gap is drawn as an [Kind.ESTIMATED] stretch along the roads on screen
  *    ([RoadRoute]) when they join its two ends in a believable distance, else as a straight line,
  *    unless that would cross water or be faster than the person was going: then nothing is drawn.
- * 5. **Smooth.** Corners are rounded off a little (Chaikin, cutting at most a few metres), so the
- *    line curves instead of turning at sharp angles.
+ * 5. **Turn at junctions.** Two snapped points on different roads are joined along the roads,
+ *    through the junction, when that's about as direct, rather than cutting across the block.
+ * 6. **Smooth.** Corners are rounded off very slightly (Chaikin, cutting at most 3–4 m), so the line
+ *    doesn't look jagged but still turns where the road does.
  */
 object HistoryPath {
     enum class Kind { RECORDED, ESTIMATED }
@@ -61,6 +63,16 @@ object HistoryPath {
     /** A route found for a gap may be this many times the straight distance (plus [ROUTE_EXTRA_METERS]). */
     private const val ROUTE_DETOUR = 2.5
     private const val ROUTE_EXTRA_METERS = 300.0
+
+    /** Two points further apart than this may have gone round a corner between them. */
+    private const val TURN_MIN_METERS = 8.0
+
+    /** A snapped point is on its road to within float error; this is how close counts as on it. */
+    private const val ON_ROAD_METERS = 1.0
+
+    /** The way round by road may be this many times the straight line (a right angle is 1.41), plus a bit. */
+    private const val TURN_DETOUR = 1.5
+    private const val TURN_EXTRA_METERS = 20.0
 
     /** A step crossing water is kept as recorded if a road (a bridge) joins its ends about this directly. */
     private const val BRIDGE_DETOUR = 1.3
@@ -91,8 +103,8 @@ object HistoryPath {
         val steadyMeters: Double,
     )
 
-    private val WALK = Profile(true, WALK_MAX_SPEED, 3.5, 60.0, 150.0, 12.0, 40.0, 10.0, 1.5, 5.0, 40, 4.0)
-    private val DRIVE = Profile(false, HistorySegments.MAX_STEP_SPEED.toDouble(), HistorySegments.MAX_STEP_SPEED.toDouble(), 250.0, 1500.0, 25.0, 60.0, 20.0, 8.0, 12.0, 8, 8.0)
+    private val WALK = Profile(true, WALK_MAX_SPEED, 3.5, 60.0, 150.0, 12.0, 40.0, 10.0, 1.5, 3.0, 40, 4.0)
+    private val DRIVE = Profile(false, HistorySegments.MAX_STEP_SPEED.toDouble(), HistorySegments.MAX_STEP_SPEED.toDouble(), 250.0, 1500.0, 25.0, 60.0, 20.0, 8.0, 4.0, 8, 8.0)
 
     /**
      * The lines to draw for [points] (one moving stretch, oldest first) done as [activity]. With
@@ -106,6 +118,7 @@ object HistoryPath {
         val flat = Flat(clean.first().let { GeoPoint(it.lat, it.lon) })
         val roads = map.roads.filter { if (profile.walking) it.walkable else it.drivable }.map { it.points }
         val water = Water(map.water, flat)
+        val graph = RoadGraph(roads, flat)
 
         // Recorded runs, and between each pair whether a gap may be estimated (true) or left empty.
         val runs = mutableListOf(mutableListOf(clean[0]))
@@ -132,7 +145,7 @@ object HistoryPath {
         val first = clean.first() === points.firstOrNull()
         val drawn = runs.mapIndexed { k, run ->
             val geo = steady(run, profile).map { GeoPoint(it.lat, it.lon) }
-            val snapped = if (geo.size >= 2) RoadSnap.snap(geo, roads, profile.snapMeters) else geo
+            val snapped = if (geo.size >= 2) followRoads(RoadSnap.snap(geo, roads, profile.snapMeters), graph, flat) else geo
             if (k == 0 && pinFirst && first && snapped.first() != geo.first()) listOf(geo.first()) + snapped else snapped
         }
 
@@ -150,7 +163,7 @@ object HistoryPath {
                 val to = drawn[k].first()
                 val dt = runs[k].first().t - runs[k - 1].last().t
                 if (joins[k - 1]) {
-                    val fill = fill(from, to, dt, profile, roads, water, flat)
+                    val fill = fill(from, to, dt, profile, graph, water, flat)
                     if (fill != null && k in overWater && fill.size > 2 && length(fill, flat) <= distance(from, to, flat) * BRIDGE_DETOUR + 50) {
                         // Over a bridge: as recorded as the rest.
                         current.addAll(fill.drop(1))
@@ -165,6 +178,28 @@ object HistoryPath {
         }
         flush()
         return estimated + recorded
+    }
+
+    /**
+     * Turns at junctions: two points on different roads (one before a corner, one after) were
+     * joined straight, cutting through the block. Where the roads join them about as directly,
+     * the line goes round by the road instead, through the junction. Points off any road are left.
+     */
+    private fun followRoads(line: List<GeoPoint>, graph: RoadGraph, flat: Flat): List<GeoPoint> {
+        if (graph.isEmpty() || line.size < 2) return line
+        val out = ArrayList<GeoPoint>(line.size)
+        out += line[0]
+        for (i in 1 until line.size) {
+            val a = line[i - 1]
+            val b = line[i]
+            val straight = distance(a, b, flat)
+            if (straight > TURN_MIN_METERS) {
+                val route = graph.route(a, b, ON_ROAD_METERS, straight * TURN_DETOUR + TURN_EXTRA_METERS)
+                if (route != null && length(route, flat) > straight + 1.0) out.addAll(route.subList(1, route.size - 1))
+            }
+            out += b
+        }
+        return out
     }
 
     private enum class Step { OK, GAP, WATER, BREAK }
@@ -187,11 +222,11 @@ object HistoryPath {
      * What to draw across a gap from [from] to [to], [dt] seconds apart: along the roads if they
      * join them believably, else straight, or nothing if straight would cross water or be too fast.
      */
-    private fun fill(from: GeoPoint, to: GeoPoint, dt: Long, profile: Profile, roads: List<List<GeoPoint>>, water: Water, flat: Flat): List<GeoPoint>? {
+    private fun fill(from: GeoPoint, to: GeoPoint, dt: Long, profile: Profile, graph: RoadGraph, water: Water, flat: Flat): List<GeoPoint>? {
         val straight = distance(from, to, flat)
         if (straight < 1) return null
         val limit = profile.gapSpeed
-        val route = RoadRoute.find(from, to, roads, profile.attachMeters, straight * ROUTE_DETOUR + ROUTE_EXTRA_METERS)
+        val route = graph.route(from, to, profile.attachMeters, straight * ROUTE_DETOUR + ROUTE_EXTRA_METERS)
         if (route != null) {
             val len = length(route, flat)
             if (dt <= 0 || len / dt <= limit * 1.3) return route
@@ -401,71 +436,94 @@ internal class Water(polygons: List<List<List<GeoPoint>>>, private val flat: Fla
  * metres. One-way streets and turn rules aren't known, so it's a good guess, not directions.
  */
 internal object RoadRoute {
-    private const val JOIN_METERS = 3.0
+    fun find(from: GeoPoint, to: GeoPoint, roads: List<List<GeoPoint>>, attachMeters: Double, maxMeters: Double): List<GeoPoint>? =
+        if (roads.isEmpty()) null else RoadGraph(roads, Flat(from)).route(from, to, attachMeters, maxMeters)
+}
 
-    fun find(from: GeoPoint, to: GeoPoint, roads: List<List<GeoPoint>>, attachMeters: Double, maxMeters: Double): List<GeoPoint>? {
-        if (roads.isEmpty()) return null
-        val flat = Flat(from)
-        val (fx, fy) = flat.xy(from.lat, from.lon)
-        val (tx, ty) = flat.xy(to.lat, to.lon)
-        val margin = maxMeters / 2
-        val boxMinX = min(fx, tx) - margin; val boxMaxX = max(fx, tx) + margin
-        val boxMinY = min(fy, ty) - margin; val boxMaxY = max(fy, ty) + margin
+/**
+ * The roads on screen as a network, built once and asked for many routes: nodes are road points,
+ * merged when within [JOIN_METERS] of each other (where roads meet), edges the road between them.
+ */
+internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat) {
+    private val nx = ArrayList<Double>()
+    private val ny = ArrayList<Double>()
+    private val edges = ArrayList<MutableList<Pair<Int, Double>>>()
+    private val segA = ArrayList<Int>()
+    private val segB = ArrayList<Int>()
+    private val nodeGrid = HashMap<Long, MutableList<Int>>()
+    /** Segments by [SEG_CELL] cell, so finding the road near a point doesn't look at every road. */
+    private val segGrid = HashMap<Long, MutableList<Int>>()
 
-        // Nodes: road points, merged when within JOIN_METERS of each other.
-        val nx = ArrayList<Double>()
-        val ny = ArrayList<Double>()
-        val grid = HashMap<Long, MutableList<Int>>()
-        fun cell(x: Double, y: Double) = Pair(kotlin.math.floor(x / JOIN_METERS).toLong(), kotlin.math.floor(y / JOIN_METERS).toLong())
-        fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xffffffffL)
-        fun node(x: Double, y: Double): Int {
-            val (cx, cy) = cell(x, y)
-            for (dx in -1L..1L) for (dy in -1L..1L) {
-                grid[key(cx + dx, cy + dy)]?.forEach { n -> if (hypot(nx[n] - x, ny[n] - y) <= JOIN_METERS) return n }
-            }
-            nx += x; ny += y
-            val n = nx.size - 1
-            grid.getOrPut(key(cx, cy)) { mutableListOf() } += n
-            return n
-        }
-        val edges = ArrayList<MutableList<Pair<Int, Double>>>()
-        fun edge(a: Int, b: Int) {
-            if (a == b) return
-            while (edges.size < nx.size) edges += mutableListOf<Pair<Int, Double>>()
-            val w = hypot(nx[a] - nx[b], ny[a] - ny[b])
-            edges[a] += b to w
-            edges[b] += a to w
-        }
-        val segments = ArrayList<IntArray>() // node pairs, for attaching the ends
+    init {
         for (road in roads) {
-            val pts = road.map { flat.xy(it.lat, it.lon) }
-            if (pts.none { (x, y) -> x in boxMinX..boxMaxX && y in boxMinY..boxMaxY }) continue
             var prev = -1
-            for ((x, y) in pts) {
+            for (p in road) {
+                val (x, y) = flat.xy(p.lat, p.lon)
                 val n = node(x, y)
-                if (prev >= 0 && prev != n) { edge(prev, n); segments += intArrayOf(prev, n) }
+                if (prev >= 0 && prev != n) addSegment(prev, n)
                 prev = n
             }
         }
-        while (edges.size < nx.size) edges += mutableListOf<Pair<Int, Double>>()
-        if (segments.isEmpty()) return null
+    }
 
-        class Attach(val seg: IntArray, val x: Double, val y: Double, val dist: Double)
-        fun attach(px: Double, py: Double): Attach? {
-            var best: Attach? = null
-            for (s in segments) {
-                val ax = nx[s[0]]; val ay = ny[s[0]]; val bx = nx[s[1]]; val by = ny[s[1]]
-                val dx = bx - ax; val dy = by - ay
-                val len2 = dx * dx + dy * dy
-                val t = if (len2 == 0.0) 0.0 else (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0.0, 1.0)
-                val qx = ax + t * dx; val qy = ay + t * dy
-                val d = hypot(px - qx, py - qy)
-                if (d <= attachMeters && (best == null || d < best.dist)) best = Attach(s, qx, qy, d)
-            }
-            return best
+    fun isEmpty() = segA.isEmpty()
+
+    private fun key(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xffffffffL)
+    private fun cellOf(v: Double, size: Double) = kotlin.math.floor(v / size).toLong()
+
+    private fun node(x: Double, y: Double): Int {
+        val cx = cellOf(x, JOIN_METERS); val cy = cellOf(y, JOIN_METERS)
+        for (dx in -1L..1L) for (dy in -1L..1L) {
+            nodeGrid[key(cx + dx, cy + dy)]?.forEach { n -> if (hypot(nx[n] - x, ny[n] - y) <= JOIN_METERS) return n }
         }
-        val start = attach(fx, fy) ?: return null
-        val end = attach(tx, ty) ?: return null
+        nx += x; ny += y
+        edges += mutableListOf<Pair<Int, Double>>()
+        val n = nx.size - 1
+        nodeGrid.getOrPut(key(cx, cy)) { mutableListOf() } += n
+        return n
+    }
+
+    private fun addSegment(a: Int, b: Int) {
+        val w = hypot(nx[a] - nx[b], ny[a] - ny[b])
+        edges[a] += b to w
+        edges[b] += a to w
+        val s = segA.size
+        segA += a; segB += b
+        val x0 = cellOf(min(nx[a], nx[b]), SEG_CELL); val x1 = cellOf(max(nx[a], nx[b]), SEG_CELL)
+        val y0 = cellOf(min(ny[a], ny[b]), SEG_CELL); val y1 = cellOf(max(ny[a], ny[b]), SEG_CELL)
+        for (cx in x0..x1) for (cy in y0..y1) segGrid.getOrPut(key(cx, cy)) { mutableListOf() } += s
+    }
+
+    private class Attach(val a: Int, val b: Int, val x: Double, val y: Double, val dist: Double)
+
+    private fun attach(px: Double, py: Double, within: Double): Attach? {
+        var best: Attach? = null
+        val x0 = cellOf(px - within, SEG_CELL); val x1 = cellOf(px + within, SEG_CELL)
+        val y0 = cellOf(py - within, SEG_CELL); val y1 = cellOf(py + within, SEG_CELL)
+        val seen = HashSet<Int>()
+        for (cx in x0..x1) for (cy in y0..y1) for (s in segGrid[key(cx, cy)].orEmpty()) {
+            if (!seen.add(s)) continue
+            val ax = nx[segA[s]]; val ay = ny[segA[s]]; val bx = nx[segB[s]]; val by = ny[segB[s]]
+            val dx = bx - ax; val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0.0, 1.0)
+            val qx = ax + t * dx; val qy = ay + t * dy
+            val d = hypot(px - qx, py - qy)
+            if (d <= within && (best == null || d < best.dist)) best = Attach(segA[s], segB[s], qx, qy, d)
+        }
+        return best
+    }
+
+    /**
+     * The shortest way along the roads from [from] to [to], each within [attachMeters] of a road,
+     * if it's at most [maxMeters] long. Starts and ends at [from] and [to] themselves.
+     */
+    fun route(from: GeoPoint, to: GeoPoint, attachMeters: Double, maxMeters: Double): List<GeoPoint>? {
+        if (isEmpty()) return null
+        val (fx, fy) = flat.xy(from.lat, from.lon)
+        val (tx, ty) = flat.xy(to.lat, to.lon)
+        val start = attach(fx, fy, attachMeters) ?: return null
+        val end = attach(tx, ty, attachMeters) ?: return null
 
         fun line(nodes: List<Int>): List<GeoPoint> {
             val out = ArrayList<GeoPoint>()
@@ -477,37 +535,42 @@ internal object RoadRoute {
             return out.filterIndexed { i, p -> i == 0 || p != out[i - 1] }
         }
         // Both ends on the same piece of road.
-        if (start.seg.contentEquals(end.seg) || (start.seg[0] == end.seg[1] && start.seg[1] == end.seg[0])) return line(emptyList())
+        if ((start.a == end.a && start.b == end.b) || (start.a == end.b && start.b == end.a)) return line(emptyList())
 
-        // Dijkstra from the start's two nodes to the end's two nodes (A* with the straight distance).
-        val n = nx.size
-        val dist = DoubleArray(n) { Double.MAX_VALUE }
-        val prev = IntArray(n) { -1 }
+        // A* from the start's two nodes to the end's two nodes, only as far as maxMeters.
+        val dist = HashMap<Int, Double>()
+        val prev = HashMap<Int, Int>()
         val heap = MinHeap()
         fun h(i: Int) = hypot(nx[i] - end.x, ny[i] - end.y)
-        for (s in start.seg) {
+        for (s in intArrayOf(start.a, start.b)) {
             val d = hypot(nx[s] - start.x, ny[s] - start.y)
-            if (d < dist[s]) { dist[s] = d; heap.push(s, d + h(s)) }
+            if (d < (dist[s] ?: Double.MAX_VALUE)) { dist[s] = d; heap.push(s, d + h(s)) }
         }
-        val goal = mapOf(end.seg[0] to hypot(nx[end.seg[0]] - end.x, ny[end.seg[0]] - end.y), end.seg[1] to hypot(nx[end.seg[1]] - end.x, ny[end.seg[1]] - end.y))
+        val goal = mapOf(end.a to hypot(nx[end.a] - end.x, ny[end.a] - end.y), end.b to hypot(nx[end.b] - end.x, ny[end.b] - end.y))
         var bestEnd = -1
         var bestCost = Double.MAX_VALUE
         while (heap.isNotEmpty()) {
             val (u, f) = heap.pop()
             if (f >= bestCost || f > maxMeters) break
-            if (f - h(u) > dist[u] + 1e-9) continue
-            goal[u]?.let { extra -> if (dist[u] + extra < bestCost) { bestCost = dist[u] + extra; bestEnd = u } }
+            val du = dist[u] ?: continue
+            if (f - h(u) > du + 1e-9) continue
+            goal[u]?.let { extra -> if (du + extra < bestCost) { bestCost = du + extra; bestEnd = u } }
             for ((v, w) in edges[u]) {
-                val d = dist[u] + w
-                if (d < dist[v]) { dist[v] = d; prev[v] = u; heap.push(v, d + h(v)) }
+                val d = du + w
+                if (d < (dist[v] ?: Double.MAX_VALUE)) { dist[v] = d; prev[v] = u; heap.push(v, d + h(v)) }
             }
         }
         if (bestEnd < 0 || bestCost > maxMeters) return null
         val nodes = ArrayList<Int>()
-        var c = bestEnd
-        while (c >= 0) { nodes += c; c = prev[c] }
+        var c: Int? = bestEnd
+        while (c != null) { nodes += c; c = prev[c] }
         nodes.reverse()
         return line(nodes)
+    }
+
+    private companion object {
+        const val JOIN_METERS = 3.0
+        const val SEG_CELL = 50.0
     }
 
     /** A binary heap of (node, priority): Kotlin's common library has no priority queue. */
