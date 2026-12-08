@@ -84,9 +84,28 @@ class FakeRelayNetwork(private val clock: () -> Long) {
         private val _status = MutableStateFlow<Map<String, RelayStatus>>(emptyMap())
         override val status: StateFlow<Map<String, RelayStatus>> = _status
 
-        override suspend fun setRelays(urls: List<String>) {
+        /** The relays the engine treats as its own, and the limited ones with the subscriptions each may get. */
+        var relays: List<String> = emptyList()
+            private set
+        var limited: Map<String, Set<String>> = emptyMap()
+            private set
+
+        override suspend fun setRelays(urls: List<String>, limited: Map<String, Set<String>>) {
+            relays = urls
+            this.limited = limited
+            everConnected += urls + limited.keys
             _status.value = urls.associateWith { if (online) RelayStatus.CONNECTED else RelayStatus.DISCONNECTED }
         }
+
+        /** Every relay this client was ever pointed at, own or limited. */
+        val everConnected = mutableSetOf<String>()
+
+        /** What a limited relay at [url] would be asked for. */
+        fun subscriptionsFor(url: String) = app.opaq.core.nostr.RelayScopes.subscriptionsFor(url, subs, relays.toSet(), limited)
+
+        /** Events published by name to [url] (the only ones a limited relay gets). */
+        fun publishedTo(url: String): List<Event> = sentTo.filter { url in it.second }.map { it.first }
+        private val sentTo = mutableListOf<Pair<Event, Collection<String>>>()
 
         override suspend fun setSubscriptions(subs: Map<String, List<Filter>>) {
             val old = this.subs
@@ -98,8 +117,9 @@ class FakeRelayNetwork(private val clock: () -> Long) {
         /** Everything this client has published, in order. */
         val published = mutableListOf<Event>()
 
-        override suspend fun publish(event: Event, queueIfOffline: Boolean) {
+        override suspend fun publish(event: Event, queueIfOffline: Boolean, alsoTo: Collection<String>) {
             published += event
+            sentTo += event to alsoTo.toList()
             if (online) accept(event) else if (queueIfOffline) outbox += event
         }
 
