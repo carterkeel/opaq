@@ -319,7 +319,10 @@ private fun SegmentRow(seg: HistorySegment, selected: Boolean, onClick: () -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (Int) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         // Scrolls when the phone is sideways and the list is taller than the screen.
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text("Keep location history for", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
@@ -333,7 +336,7 @@ fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit)
                     Format.historyDays(days),
                     if (days == LocationHistory.DEFAULT_DAYS) "Default" else null,
                     if (days == current) AppIcons.Check else null,
-                    onClick = { onPick(days) },
+                    onClick = { pick(days) },
                 )
             }
         }
