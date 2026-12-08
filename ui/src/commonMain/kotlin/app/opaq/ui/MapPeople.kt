@@ -185,13 +185,17 @@ internal class PeopleAnimator {
     private var moving = false
     private val tips = HashMap<PinGroup, Offset?>()
 
-    /** Advances to [nowMs] for [groups]; [project] puts a person's spot on screen (dp). Returns whether anything is still moving. */
-    fun frame(groups: List<PinGroup>, project: (MapMarker) -> Offset?, nowMs: Long): Boolean {
+    /**
+     * Advances to [nowMs] for [groups]; [project] puts a person's spot on screen (dp), on the same
+     * copy of the world as the second person given (their group's first). Returns whether anything
+     * is still moving.
+     */
+    fun frame(groups: List<PinGroup>, project: (MapMarker, MapMarker) -> Offset?, nowMs: Long): Boolean {
         this.nowMs = nowMs
         tips.clear()
         fun tip(g: PinGroup): Offset? = tips.getOrPut(g) {
             var x = 0f; var y = 0f
-            for (m in g.members) { val p = project(m) ?: return@getOrPut null; x += p.x; y += p.y }
+            for (m in g.members) { val p = project(m, g.members[0]) ?: return@getOrPut null; x += p.x; y += p.y }
             Offset(x / g.members.size, y / g.members.size)
         }
         fun target(g: PinGroup, i: Int, out: FloatArray): Boolean {
@@ -464,7 +468,7 @@ internal fun PeopleLayer(
     painters: Map<String, Painter>,
     keyOf: (MapMarker) -> String,
     camera: () -> Any?,
-    project: (MapMarker) -> DpOffset?,
+    project: (MapMarker, MapMarker) -> DpOffset?,
     hits: FaceHits,
     modifier: Modifier = Modifier,
 ) {
@@ -483,7 +487,7 @@ internal fun PeopleLayer(
     Canvas(modifier) {
         frames.longValue
         camera()
-        val busy = animator.frame(groups, { m -> project(m)?.let { Offset(it.x.value, it.y.value) } }, clock.elapsedNow().inWholeMilliseconds)
+        val busy = animator.frame(groups, { m, anchor -> project(m, anchor)?.let { Offset(it.x.value, it.y.value) } }, clock.elapsedNow().inWholeMilliseconds)
         with(animator) { drawPins(painters, keyOf, hits) }
         awake.value = busy
     }

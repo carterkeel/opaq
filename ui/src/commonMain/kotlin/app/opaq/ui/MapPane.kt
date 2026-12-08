@@ -376,7 +376,7 @@ fun MapPane(
             painters = faceIcons.toMap(),
             keyOf = ::faceKey,
             camera = { mapState.cameraPosition },
-            project = { m -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
+            project = { m, anchor -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m, anchor) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
             hits = hits,
             modifier = Modifier.fillMaxSize(),
         )
@@ -807,13 +807,13 @@ private fun historyStops(segments: List<HistorySegment>): String = buildJsonObje
  * turned map ([at] gives null) is left to the map's own projection.
  */
 internal object FlatProjection {
-    fun at(cam: CameraPosition, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, m: MapMarker): DpOffset? {
+    fun at(cam: CameraPosition, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, m: MapMarker, anchor: MapMarker = m): DpOffset? {
         if (cam.pitch != 0.0 || cam.bearing != 0.0) return null
         val p = cam.padding
         val ltr = androidx.compose.ui.unit.LayoutDirection.Ltr
         val cx = (width + p.calculateLeftPadding(ltr) - p.calculateRightPadding(ltr)) / 2
         val cy = (height + p.calculateTopPadding() - p.calculateBottomPadding()) / 2
-        val (dx, dy) = app.opaq.core.Grouping.offsetFrom(cam.center.latitude, cam.center.longitude, m.lat, m.lon, cam.zoom)
+        val (dx, dy) = app.opaq.core.Grouping.offsetFrom(cam.center.latitude, cam.center.longitude, m.lat, m.lon, cam.zoom, anchor.lat, anchor.lon)
         return DpOffset(cx + dx.dp, cy + dy.dp)
     }
 }

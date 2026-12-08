@@ -54,4 +54,21 @@ class GroupingTest {
         // North is up.
         assertTrue(Grouping.offsetFrom(0.0, 0.0, 50.0, 0.0, zoom = 3.0).second < 0)
     }
+
+    @Test
+    fun aGroupStaysOnOneCopyOfTheWorld() {
+        // Zoomed right out over the Arabian Sea: half a world away runs through California, between
+        // a group's people in San Francisco and Denver. Each alone would go on a different copy,
+        // a world apart; with the group's first person as the anchor they stay side by side.
+        val sf = 37.77 to -122.42
+        val denver = 39.74 to -104.99
+        val zoom = 0.6
+        val centerLon = 60.0
+        val alone = Grouping.offsetFrom(20.0, centerLon, sf.first, sf.second, zoom).first
+        val apart = Grouping.offsetFrom(20.0, centerLon, denver.first, denver.second, zoom).first
+        assertTrue(kotlin.math.abs(alone - apart) > 512.0)
+        val together = Grouping.offsetFrom(20.0, centerLon, denver.first, denver.second, zoom, sf.first, sf.second).first
+        val gap = (-104.99 + 122.42) / 360.0 * 512.0 * kotlin.math.exp(zoom * kotlin.math.ln(2.0))
+        assertEquals(alone + gap, together, 1e-6)
+    }
 }
