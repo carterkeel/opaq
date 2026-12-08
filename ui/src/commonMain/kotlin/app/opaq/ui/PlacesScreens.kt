@@ -1,5 +1,12 @@
 package app.opaq.ui
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.border
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -155,7 +162,14 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current
+    // What the screen opened with, so leaving with changes can ask first.
+    val initial = remember { Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled) }
+    val current = Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled)
+    val changed = current != initial
+    val leave: () -> Unit = { if (changed && !saving) { confirmLeave = true } else { onBack() } }
+    PlatformBackHandler(enabled = changed && !saving) { confirmLeave = true }
 
     /** Puts the place where [s] is (or says why not) and names it after them. */
     fun pick(s: PlaceStart) {
@@ -176,7 +190,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (existing == null) "New place" else "Edit place", onBack) {
+        TopBar(if (existing == null) "New place" else "Edit place", leave) {
             if (existing != null) {
                 IconButton(onClick = { confirmDelete = true }) {
                     Icon(AppIcons.Delete, contentDescription = "Delete place", tint = MaterialTheme.colorScheme.error)
@@ -191,7 +205,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         val shown by animateFloatAsState(if (keyboardOpen) 0f else 1f, tween(250), label = "map shown")
         Box(
             Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)
-                .height(300.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)),
+                .height(300.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(MAP_CORNER)),
         ) {
             PlacePickerMap(
                 at.first, at.second, radius, state.darkMap,
@@ -200,7 +214,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 jump = jump,
             )
             // Tapping the map sets the place; this puts it where someone in your circles is.
-            if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(12.dp)) { showAll = true }
+            if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET)) { showAll = true }
         }
         val scroll = rememberScrollState()
         val ground = MaterialTheme.colorScheme.background
@@ -237,16 +251,15 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 Text("Radius", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Text(Format.radius(radius), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Slider(value = sliderOf(radius), onValueChange = { radius = radiusOf(it) }, modifier = Gutter.fillMaxWidth())
+            // The edge back gesture would otherwise catch drags near either end of the track.
+            Slider(value = sliderOf(radius), onValueChange = { radius = radiusOf(it) }, modifier = Gutter.fillMaxWidth().keepClearOfBackGesture())
 
             // With one circle, "all your circles" and that circle are the same people, so there's
             // nothing to pick.
             if (state.circles.size > 1) {
-                SectionHeader("Watch")
-                ChoiceRow("Everyone in all your circles", icon = AppIcons.People, selected = circleId == null, onClick = { circleId = null })
-                state.circles.forEach { c ->
-                    ChoiceRow("Only ${c.name}", icon = AppIcons.Circles, selected = circleId == c.id, onClick = { circleId = c.id })
-                }
+                Spacer(Modifier.height(8.dp))
+                val choices = listOf<Pair<String?, String>>(null to "Everyone in all your circles") + state.circles.map { it.id to "Only ${it.name}" }
+                WatchDropdown(choices, circleId) { circleId = it }
             }
 
             SectionHeader("Alert me when someone")
@@ -296,6 +309,18 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     }
 
     if (showAll) PlacePeopleSheet(starts, me, picked, onPick = { showAll = false; pick(it) }, onDismiss = { showAll = false })
+
+    if (confirmLeave) {
+        ConfirmSheet(
+            title = "Discard changes?",
+            text = "Your changes to this place won't be saved.",
+            confirm = "Discard",
+            destructive = true,
+            dismiss = "Keep editing",
+            onConfirm = { confirmLeave = false; onBack() },
+            onDismiss = { confirmLeave = false },
+        )
+    }
 
     if (confirmDelete && existing != null) {
         ConfirmSheet(
@@ -362,6 +387,68 @@ private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
 private fun placeName(s: PlaceStart, me: String): String? =
     if (s.info.pubkey == me) null else "${s.info.name}'s".take(40)
 
+/**
+ * Which circles a place watches, as one field that opens into the list of choices: the chevron
+ * turns, the list grows in under the current choice, and picking one closes it.
+ */
+@Composable
+private fun WatchDropdown(choices: List<Pair<String?, String>>, selected: String?, onPick: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 180f else 0f, choiceSpring(), label = "watch chevron")
+    val shape = RoundedCornerShape(14.dp)
+    val current = choices.firstOrNull { it.first == selected }?.second ?: choices.first().second
+    Column(
+        Gutter.fillMaxWidth().clip(shape)
+            .border(1.dp, if (open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.DropdownList) { open = !open }
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Watch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(current, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+                AppIcons.ChevronDown,
+                contentDescription = if (open) "Close" else "Choose circles",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer { rotationZ = turn },
+            )
+        }
+        AnimatedVisibility(
+            open,
+            enter = expandVertically(choiceSpring()) + fadeIn(),
+            exit = shrinkVertically(choiceSpring()) + fadeOut(),
+        ) {
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                choices.forEach { (id, label) ->
+                    val on = id == selected
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(selected = on, role = Role.RadioButton) { onPick(id); open = false }
+                            .padding(start = 16.dp, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(if (id == null) AppIcons.People else AppIcons.Circles, contentDescription = null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp),
+                        )
+                        SelectedCheck(on)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** When a place alerts: the one choice on the place screen, in place of separate switches. */
 private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Leaves"), BOTH("Both"), OFF("Off") }
 
@@ -369,8 +456,10 @@ private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Le
 @Composable
 private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
     Row(
+        // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
+        // gutter as the text above, so Arrives lines up on the left and Off on the right.
         Gutter.padding(top = 4.dp).fillMaxWidth().height(48.dp).clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         options.forEach { option ->
             val on = option == selected
@@ -387,15 +476,23 @@ private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPic
     }
 }
 
-/** A small pill on the place map that opens everyone, to put the place where one of them is. */
+/** The place map's corner radius, and how far in from its corner the "Move to someone" button sits. */
+private val MAP_CORNER = 20.dp
+private val MAP_PILL_INSET = 10.dp
+
+/**
+ * A small button in the place map's corner that opens everyone, to put the place where one of them
+ * is. Its corners are concentric with the map's: the map's radius less the inset.
+ */
 @Composable
 private fun MoveToSomeone(modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(MAP_CORNER - MAP_PILL_INSET)
     Row(
-        modifier.shadow(4.dp, CircleShape).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.shadow(4.dp, shape).clip(shape).background(MaterialTheme.colorScheme.surface)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(AppIcons.People, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Icon(AppIcons.LocationArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Move to someone", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
     }

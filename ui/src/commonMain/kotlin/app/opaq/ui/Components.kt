@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -619,6 +620,15 @@ object AppIcons {
         moveTo(6f, 6f); lineTo(18f, 18f)
         moveTo(18f, 6f); lineTo(6f, 18f)
     }
+
+    /** The filled location arrow, tilted right like the sharing button on the map. */
+    val LocationArrow: ImageVector = ImageVector.Builder("LocationArrow", 24.dp, 24.dp, 24f, 24f).apply {
+        group(rotate = 25f, pivotX = 12f, pivotY = 12f) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 2.5f); lineTo(19.5f, 20.5f); lineTo(12f, 16.5f); lineTo(4.5f, 20.5f); close()
+            }
+        }
+    }.build()
 
     val ChevronDown: ImageVector = stroke("ChevronDown") {
         moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)

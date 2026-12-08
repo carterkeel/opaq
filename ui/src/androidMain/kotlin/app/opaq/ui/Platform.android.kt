@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.systemGestureExclusion
 import android.graphics.BitmapFactory
 import android.app.Activity
 import android.content.Context
@@ -39,6 +41,8 @@ actual fun decodeImage(bytes: ByteArray): ImageBitmap? =
     } catch (_: Throwable) {
         null
     }
+
+actual fun Modifier.keepClearOfBackGesture(): Modifier = systemGestureExclusion()
 
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
