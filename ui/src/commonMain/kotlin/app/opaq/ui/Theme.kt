@@ -168,25 +168,30 @@ fun verifiedGreen(): Color = if (LocalDarkTheme.current) Palette.GreenDark else 
 
 /**
  * People on the map (#146). Someone on their own is a [SINGLE_FACE] face on a small white pointer.
- * People whose pins would overlap form a group: faces from [MIN_FACE] to [MAX_FACE] across (larger
- * for whoever moved more recently), [GAP] apart, on one white backdrop [MARGIN] round each face
- * that tapers into a pointer [GROUP_TAIL] long, whose tip is the group's middle.
+ * People whose pins would overlap form a group, its faces sized by how recently each moved compared
+ * with the others: one [LARGE_FACE], most between [MEDIUM_HIGH] and [MEDIUM_LOW], a few [SMALL_FACE].
+ * They're [GAP] apart on one white backdrop [MARGIN] round each face that tapers into a pointer
+ * [GROUP_TAIL] long, whose tip is the group's middle. All in dp.
  */
 object MapPins {
-    const val SINGLE_FACE = 40f
-    const val MIN_FACE = 24f
-    const val MAX_FACE = 56f
-    const val GAP = 4f
-    const val MARGIN = 5f
+    const val SINGLE_FACE = 30f
+    const val SMALL_FACE = 16f
+    const val MEDIUM_LOW = 20f
+    const val MEDIUM_HIGH = 25f
+    const val LARGE_FACE = 36f
+    const val GAP = 3f
+    const val MARGIN = 3.5f
 
-    /** How far each pointer shows below its face or backdrop, and how wide it is at its base. */
-    const val SINGLE_TAIL = 16f
-    const val GROUP_TAIL = 18f
-    const val SINGLE_ARROW = 26f
-    const val GROUP_ARROW = 32f
+    /** Pins closer than this are grouped. */
+    const val GROUP_GAP = SINGLE_FACE + 4f
 
-    /** How far a pointer's base reaches up inside the shape above it, so the two join with no gap. */
-    const val ARROW_INSET = 14f
+    /** How far a pointer shows below its face or backdrop, and a single pin's pointer's width at its base. */
+    const val SINGLE_TAIL = 12f
+    const val GROUP_TAIL = 13f
+    const val SINGLE_ARROW = 20f
+
+    /** How far a single pin's pointer reaches up inside its face, so the two join with no gap. */
+    const val ARROW_INSET = 10f
 
     /** Roughly how long a face takes to glide into or out of a group, in ms. */
     const val SETTLE_MILLIS = 420
