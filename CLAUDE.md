@@ -19,7 +19,7 @@ These are product decisions, not style preferences. Don't weaken them without th
   - Activity, speed, battery, names and photos travel only inside the encryption.
 - **Never log locations, keys or message contents.** `Log.d("Opaq", …)` is for relay status only.
 - **Keys stay on the device.** State is encrypted with an Android Keystore key and excluded from backups (`data_extraction_rules.xml`, `allowBackup=false`).
-- **Consent and anti-stalkerware.** Joining needs an explicit tap, the admin approves every join, and Android shows a persistent "Sharing with N people" notification. Keep all of these.
+- **Consent and anti-stalkerware.** Joining needs an explicit tap, whoever made the invite approves every join (since Dec 2026 anyone in the circle can invite, at the owner's request), and Android shows a persistent "Sharing with N people" notification. Keep all of these.
 
 ## Layout
 
