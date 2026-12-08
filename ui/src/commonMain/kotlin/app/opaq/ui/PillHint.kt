@@ -61,7 +61,7 @@ fun PillSwipeHint(needsAlways: Boolean, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(4.dp))
             Text(
                 if (needsAlways) {
-                    "While you're sharing, a blue pill shows at the top of the screen. Once location access is set to Always, swipe it left to hide it."
+                    "While you're sharing, a blue pill shows at the top of the screen. Set location access to Always and it goes away. Sharing carries on."
                 } else {
                     "While you're sharing, a blue pill shows at the top of the screen. Swipe it left to hide it. Sharing carries on."
                 },
