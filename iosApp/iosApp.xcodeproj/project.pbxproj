@@ -87,7 +87,7 @@
 		E54CFA7ADFA99C68ED68B1AD /* OpaqControls.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpaqControls.entitlements; sourceTree = "<group>"; };
 		F543015C899423D4B01CEB2E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FBCF1A8F3C18DB071E824C1E /* OpaqWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpaqWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_2228567F-C8A8-49B8-82B0-A75DDD3C0867" /* Opaq.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Opaq.xcconfig; sourceTree = "<group>"; };
+		"TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Opaq.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -157,10 +157,10 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
-		"TEMP_54A32D1E-2772-47C7-9700-77632095200B" /* iosApp */ = {
+		"TEMP_147EE33A-DC09-4D2B-8AD9-FA71A8F59812" /* iosApp */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_2228567F-C8A8-49B8-82B0-A75DDD3C0867" /* Opaq.xcconfig */,
+				"TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */,
 			);
 			path = iosApp;
 			sourceTree = "<group>";
@@ -393,7 +393,7 @@
 		};
 		11814011E7D6EC822BFBC66D /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_2228567F-C8A8-49B8-82B0-A75DDD3C0867" /* Opaq.xcconfig */;
+			baseConfigurationReference = "TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -491,7 +491,7 @@
 		};
 		6C824A6EB4BAD43AE2A4BB29 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_2228567F-C8A8-49B8-82B0-A75DDD3C0867" /* Opaq.xcconfig */;
+			baseConfigurationReference = "TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

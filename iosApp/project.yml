@@ -16,6 +16,28 @@ settings:
 configFiles:
   Debug: Opaq.xcconfig
   Release: Opaq.xcconfig
+# Shared schemes, so Xcode lists them for everyone. Pick "Opaq Watch" (not "Opaq") to run on an Apple Watch.
+schemes:
+  Opaq:
+    build:
+      targets:
+        Opaq: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  Opaq Watch:
+    build:
+      targets:
+        OpaqWatch: all
+    run:
+      config: Debug
 targets:
   Opaq:
     type: application
