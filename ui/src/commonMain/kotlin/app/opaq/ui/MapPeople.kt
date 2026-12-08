@@ -324,8 +324,8 @@ internal class PeopleAnimator {
         }
     }
 
-    /** Draws the pins as they are now: one shadow, the white backdrops and pointers, then the faces. */
-    fun DrawScope.drawPins(painters: Map<String, Painter>, keyOf: (MapMarker) -> String, hits: FaceHits) {
+    /** Draws the pins as they are now: one shadow, the [backdrop]-coloured backdrops and pointers (white, or dark on the dark map), then the faces. */
+    fun DrawScope.drawPins(painters: Map<String, Painter>, keyOf: (MapMarker) -> String, hits: FaceHits, backdrop: Color = Color.White) {
         val u = density
         val list = people.values.filter { it.shown }.sortedBy { it.order }
         if (list.isEmpty()) { hits.faces = emptyList(); hits.necks = emptyList(); return }
@@ -401,7 +401,7 @@ internal class PeopleAnimator {
             translate(0f, 1.2f * u) { shape(spread * u, Color.Black) }
             drawContext.canvas.restore()
         }
-        shape(0f, Color.White)
+        shape(0f, backdrop)
         val faces = ArrayList<FaceHits.Face>(n)
         list.forEachIndexed { i, p ->
             val m = p.group.members[p.index]
@@ -489,6 +489,8 @@ internal fun PeopleLayer(
     world: () -> Float,
     hits: FaceHits,
     modifier: Modifier = Modifier,
+    /** The backdrops' and pointers' colour: white, or dark on the dark map. Read while drawing, so a fade just redraws. */
+    backdrop: () -> Color = { Color.White },
 ) {
     val animator = remember { PeopleAnimator() }
     val clock = remember { kotlin.time.TimeSource.Monotonic.markNow() }
@@ -506,7 +508,7 @@ internal fun PeopleLayer(
         frames.longValue
         camera()
         val busy = animator.frame(groups, { m, anchor -> project(m, anchor)?.let { Offset(it.x.value, it.y.value) } }, clock.elapsedNow().inWholeMilliseconds, world())
-        with(animator) { drawPins(painters, keyOf, hits) }
+        with(animator) { drawPins(painters, keyOf, hits, backdrop()) }
         awake.value = busy
     }
 }
