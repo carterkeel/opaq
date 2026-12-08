@@ -68,6 +68,19 @@ class NightMapTest {
     }
 
     @Test
+    fun readsColoursAsMapLibreNativeGivesThemBack() {
+        // The map reads paint back with colours as ["rgba", r, g, b, a], in zoom expressions too.
+        val water = assertNotNull(NightMap.recolor("water", "water", "fill", "fill-color", Json.parseToJsonElement("""["rgba",158,189,255,1]""")))
+        assertTrue(color(water).toHsl().l < 0.16)
+        val road = Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],5,["rgba",240,140,60,1],6,["rgba",255,200,130,1]]""")
+        val night = assertNotNull(NightMap.recolor("road_motorway", "transportation", "line", "line-color", road)) as JsonArray
+        assertEquals(7, night.size)
+        assertTrue(color(night[4]).toHsl().l < 0.5)
+        // An expression that only looks like one is left alone.
+        assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["rgba",["get","r"],0,0,1]""")))
+    }
+
+    @Test
     fun nothingToChangeGivesNull() {
         assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["get","colour"]""")))
     }

@@ -66,7 +66,8 @@ object NightMap {
         var changed = false
         fun walk(e: JsonElement): JsonElement = when (e) {
             is JsonPrimitive -> if (!e.isString) e else parseColor(e.content)?.let { c -> changed = true; JsonPrimitive(night(c).css()) } ?: e
-            is JsonArray -> JsonArray(e.map(::walk))
+            // MapLibre Native reads colours back as ["rgba", r, g, b, a].
+            is JsonArray -> colorArray(e)?.let { c -> changed = true; JsonPrimitive(night(c).css()) } ?: JsonArray(e.map(::walk))
             is JsonObject -> JsonObject(e.mapValues { walk(it.value) })
         }
         val out = walk(light)
@@ -153,6 +154,18 @@ object NightMap {
                 val m = c.l - chroma / 2
                 return Rgba((r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255, a.coerceIn(0.0, 1.0))
             }
+        }
+    }
+
+    /** A colour written as the expression ["rgba", r, g, b, a] (or ["rgb", r, g, b]) with plain numbers; null for anything else. */
+    fun colorArray(e: JsonArray): Rgba? {
+        val op = (e.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        if (op != "rgba" && op != "rgb") return null
+        val n = e.drop(1).map { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.content?.toDoubleOrNull() ?: return null }
+        return when {
+            op == "rgba" && n.size == 4 -> Rgba(n[0], n[1], n[2], n[3])
+            op == "rgb" && n.size == 3 -> Rgba(n[0], n[1], n[2], 1.0)
+            else -> null
         }
     }
 

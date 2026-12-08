@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -59,7 +61,10 @@ internal fun rememberNightPaint(mapState: MapState, dark: Boolean): Boolean {
             painted = false
             return@LaunchedEffect
         }
-        val list = entries[0] ?: readNightPaint(mapState).also { entries[0] = it }
+        // The style's layers are listed a moment after it's ready.
+        snapshotFlow { mapState.style.layers.any() }.first { it }
+        val list = entries[0] ?: readNightPaint(mapState).also { if (it.isNotEmpty()) entries[0] = it }
+        if (list.isEmpty()) return@LaunchedEffect
         val fade = if (was == null) 0 else MAP_FADE_MILLIS
         val options = TransitionOptions(duration = fade.milliseconds)
         for (e in list) {
