@@ -256,7 +256,8 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (authorization.value == kCLAuthorizationStatusAuthorizedWhenInUse) manager.requestAlwaysAuthorization()
         if (canRunInBackground) {
             manager.allowsBackgroundLocationUpdates = true
-            manager.showsBackgroundLocationIndicator = false // the background session shows it anyway
+            // Test: as on Dec 1, ask iOS to show the pill; with Always access it may then be swipeable.
+            manager.showsBackgroundLocationIndicator = true
         }
         setAccuracy(high = true)
         startBackgroundSession()
