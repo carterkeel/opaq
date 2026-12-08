@@ -49,9 +49,13 @@ class NightMapTest {
     @Test
     fun labelsTurnLightOnDarkHalos() {
         val text = color(NightMap.recolor("label_city", "place", "symbol", "text-color", JsonPrimitive("#000"))).toHsl()
-        val halo = color(NightMap.recolor("label_city", "place", "symbol", "text-halo-color", JsonPrimitive("#fff")))
-        assertTrue(text.l > 0.85, "text $text")
-        assertTrue(halo.toHsl().l < 0.25, "halo $halo")
+        val street = color(NightMap.recolor("highway-name-minor", "transportation_name", "symbol", "text-color", JsonPrimitive("#666"))).toHsl()
+        assertTrue(text.l > 0.9, "text $text")
+        assertTrue(street.l > 0.8, "street names $street")
+        // Every label gets a solid dark outline, street names too (Liberty gives them none).
+        val halo = NightMap.otherNightPaint("symbol", patterned = false).getValue("text-halo-color").first
+        assertTrue(color(halo).toHsl().l < NightMap.LAND.l, "halo $halo")
+        assertTrue(color(halo).a > 0.9)
     }
 
     @Test

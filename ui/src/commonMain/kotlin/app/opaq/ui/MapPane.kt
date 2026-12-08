@@ -236,9 +236,10 @@ fun MapPane(
             }
         }
     }
-    // Place names: the accent on a white halo, or its lighter dark-theme shade on the dark map's land.
-    val placeText = mapColor(darkMap, Palette.Ultramarine, Palette.UltramarineDark)
-    val placeHalo = mapColor(darkMap, Color.White, NightLand)
+    // Place names: the accent on a white outline, or white on a dark outline on the dark map,
+    // where blue text on navy is hard to read.
+    val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
+    val placeHalo = mapColor(darkMap, Color.White, NightHalo)
     val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))
         FillLayer(id = "rough-fill", source = rough, color = feature["color"].convertToColor(), opacity = const(0.10f))
@@ -262,7 +263,7 @@ fun MapPane(
             textSize = const(12.sp),
             textColor = const(placeText),
             textHaloColor = const(placeHalo),
-            textHaloWidth = const(1.5.dp),
+            textHaloWidth = const(if (darkMap) 2.dp else 1.5.dp),
         )
     }
     mapRef[0] = mapState

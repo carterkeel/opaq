@@ -32,6 +32,9 @@ object NightMap {
     private val BOUNDARY = Hsl(223.0, 0.16, 0.50)
     private val AEROWAY = Hsl(223.0, 0.22, 0.23)
 
+    /** Labels' outline at night: darker than the land, so light text stands out on anything. */
+    val HALO = Hsl(223.0, 0.38, 0.09)
+
     /** Ice (Antarctica) and the Arctic Ocean, for filling past the world's edges. */
     val ICE = Hsl(200.0, 0.18, 0.23)
 
@@ -40,7 +43,7 @@ object NightMap {
         "background" -> listOf("background-color")
         "fill" -> listOf("fill-color", "fill-outline-color")
         "line" -> listOf("line-color")
-        "symbol" -> listOf("text-color", "text-halo-color")
+        "symbol" -> listOf("text-color")
         "fill-extrusion" -> listOf("fill-extrusion-color")
         "circle" -> listOf("circle-color", "circle-stroke-color")
         else -> emptyList()
@@ -51,9 +54,15 @@ object NightMap {
      * when the style leaves them unset: the shaded relief is dimmed, and patterned fills (wetland,
      * squares) faded, since their pictures are drawn for a light map.
      */
-    fun otherNightPaint(type: String, patterned: Boolean): Map<String, Pair<Double, Double>> = when {
-        type == "raster" -> mapOf("raster-brightness-max" to (0.28 to 1.0), "raster-saturation" to (-0.6 to 0.0))
-        type == "fill" && patterned -> mapOf("fill-opacity" to (0.18 to 1.0))
+    fun otherNightPaint(type: String, patterned: Boolean): Map<String, Pair<JsonElement, JsonElement>> = when {
+        type == "raster" -> mapOf("raster-brightness-max" to (JsonPrimitive(0.28) to JsonPrimitive(1.0)), "raster-saturation" to (JsonPrimitive(-0.6) to JsonPrimitive(0.0)))
+        type == "fill" && patterned -> mapOf("fill-opacity" to (JsonPrimitive(0.18) to JsonPrimitive(1.0)))
+        // Every label gets a solid dark outline at night, street names too (Liberty draws those
+        // without one), so light text stays readable over roads and parks.
+        type == "symbol" -> mapOf(
+            "text-halo-color" to (JsonPrimitive(Rgba.of(HALO, 0.92).css()) to JsonPrimitive("rgba(0,0,0,0)")),
+            "text-halo-width" to (JsonPrimitive(1.6) to JsonPrimitive(0.0)),
+        )
         else -> emptyMap()
     }
 
@@ -79,7 +88,7 @@ object NightMap {
         fun fixed(c: Hsl): (Rgba) -> Rgba = { it.withHsl(c) }
         return when {
             property == "background-color" -> fixed(LAND)
-            property == "text-halo-color" -> { c -> Rgba.of(LAND, c.a * 0.9) }
+            property == "text-halo-color" -> { c -> Rgba.of(HALO, maxOf(c.a, 0.92)) }
             property == "text-color" -> ::nightText
             source == "water" || source == "waterway" -> fixed(WATER)
             source == "building" -> if (property == "fill-outline-color") fixed(BUILDING_EDGE) else fixed(BUILDING)
@@ -104,11 +113,14 @@ object NightMap {
         return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.3 else LAND.s * 0.7, 0.185 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
     }
 
-    /** Labels: dark text turns light (black becomes nearly white), coloured text keeps its hue. */
+    /**
+     * Labels: dark text turns nearly white (place names brightest, street names a touch softer),
+     * coloured text (water names) a pale tint of its hue. Always fully opaque, so it never blends in.
+     */
     private fun nightText(c: Rgba): Rgba {
         val h = c.toHsl()
-        return if (h.s < 0.2) c.withHsl(Hsl(LAND.h, 0.16, 0.93 - 0.42 * h.l))
-        else c.withHsl(Hsl(h.h, minOf(h.s, 0.55), maxOf(0.68, 1.0 - 0.45 * h.l)))
+        val hsl = if (h.s < 0.2) Hsl(LAND.h, 0.12, 0.96 - 0.22 * h.l) else Hsl(h.h, minOf(h.s, 0.45), maxOf(0.82, 1.0 - 0.3 * h.l))
+        return Rgba.of(hsl, maxOf(c.a, 0.95))
     }
 
     /** Hue in degrees, saturation and lightness 0–1. */
