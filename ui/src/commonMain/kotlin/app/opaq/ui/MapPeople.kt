@@ -164,6 +164,7 @@ internal class PeopleAnimator {
     val people = LinkedHashMap<String, Person>()
     private var seen: List<PinGroup>? = null
     private var lastMs = -1L
+    private var moving = false
     private val tips = HashMap<PinGroup, Offset?>()
 
     /** Advances to [nowMs] for [groups]; [project] puts a person's spot on screen (dp). Returns whether anything is still moving. */
@@ -183,7 +184,8 @@ internal class PeopleAnimator {
             out[ARROW] = if (g.grouped) MapPins.GROUP_ARROW else MapPins.SINGLE_ARROW
             return true
         }
-        val dt = if (lastMs < 0) 0f else ((nowMs - lastMs).coerceIn(0L, 100L)) / 1000f
+        // After a rest (only the camera moved, if anything), a new glide starts from its first frame.
+        val dt = if (lastMs < 0 || !moving) 0f else ((nowMs - lastMs).coerceIn(0L, 100L)) / 1000f
         lastMs = nowMs
         if (groups !== seen) sync(groups, nowMs, ::target)
         var busy = false
@@ -233,6 +235,7 @@ internal class PeopleAnimator {
             if (p.attach.isNaN() || dt == 0f) p.attach = raw else p.attach += (raw - p.attach) * k
             if (abs(raw - p.attach) > 0.2f) busy = true
         }
+        moving = busy
         return busy
     }
 
@@ -290,7 +293,9 @@ internal class PeopleAnimator {
             l = minOf(l, xs[i] - back[i], p.now[TX] - p.now[ARROW]); r = maxOf(r, xs[i] + back[i], p.now[TX] + p.now[ARROW])
             t = minOf(t, ys[i] - back[i]); b = maxOf(b, ys[i] + back[i], p.now[TY])
         }
-        val area = Rect((l - 12) * u, (t - 12) * u, (r + 12) * u, (b + 12) * u)
+        // Only as large as the screen needs, however far off it people are.
+        val area = Rect(maxOf(l - 12, -40f) * u, maxOf(t - 12, -40f) * u, minOf(r * u + 12 * u, size.width + 40 * u), minOf(b * u + 12 * u, size.height + 40 * u))
+        if (area.width <= 0f || area.height <= 0f) { hits.faces = emptyList(); return }
         fun shape(grow: Float, color: Color) {
             pockets.forEach { k ->
                 drawPath(
