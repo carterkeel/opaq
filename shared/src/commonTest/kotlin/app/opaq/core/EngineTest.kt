@@ -64,11 +64,11 @@ class EngineTest {
     @Test
     fun mapGoesDarkAfterSunsetUnlessChosenOtherwise() = runTest {
         // New installs, and anyone who never turned on the old "Dark map" switch: automatic.
-        assertEquals(MAP_AUTO, AppState().mapModeOrDefault)
+        assertEquals(MAP_AUTO, AppState(identitySecretHex = "").mapModeOrDefault)
         // Whoever had it on keeps a dark map all day.
-        assertEquals(MAP_DARK, AppState(darkMap = true).mapModeOrDefault)
+        assertEquals(MAP_DARK, AppState(identitySecretHex = "", darkMap = true).mapModeOrDefault)
         // A value from a newer version reads as automatic.
-        assertEquals(MAP_AUTO, AppState(mapMode = "sepia").mapModeOrDefault)
+        assertEquals(MAP_AUTO, AppState(identitySecretHex = "", mapMode = "sepia").mapModeOrDefault)
 
         val e = engine()
         e.setMyName("Me")
