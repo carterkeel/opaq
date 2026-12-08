@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.border
 import androidx.compose.animation.fadeOut
@@ -205,7 +207,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         val shown by animateFloatAsState(if (keyboardOpen) 0f else 1f, tween(250), label = "map shown")
         Box(
             Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)
-                .height(300.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(MAP_CORNER)),
+                .height(300.dp).then(Gutter).clip(RoundedCornerShape(MAP_CORNER)),
         ) {
             PlacePickerMap(
                 at.first, at.second, radius, state.darkMap,
@@ -247,12 +249,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 modifier = Gutter.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
-            Row(Gutter.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Radius", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text(Format.radius(radius), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            // The edge back gesture would otherwise catch drags near either end of the track.
-            Slider(value = sliderOf(radius), onValueChange = { radius = radiusOf(it) }, modifier = Gutter.fillMaxWidth().keepClearOfBackGesture())
+            CenteredHeading("Radius · ${Format.radius(radius)}")
+            RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
 
             // With one circle, "all your circles" and that circle are the same people, so there's
             // nothing to pick.
@@ -262,7 +260,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 WatchDropdown(choices, circleId) { circleId = it }
             }
 
-            SectionHeader("Alert me when someone")
+            Spacer(Modifier.height(8.dp))
+            CenteredHeading("Alert me when someone")
             val choice = when {
                 !enabled -> AlertWhen.OFF
                 onArrive && onLeave -> AlertWhen.BOTH
@@ -386,6 +385,46 @@ private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
 /** The name a place gets when it's put on someone: "Sam's". None for your own spot. */
 private fun placeName(s: PlaceStart, me: String): String? =
     if (s.info.pubkey == me) null else "${s.info.name}'s".take(40)
+
+/** A heading centred over the place screen's controls. */
+@Composable
+private fun CenteredHeading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        modifier = Gutter.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+    )
+}
+
+/** The round thumb on the radius slider. */
+private val THUMB_SIZE = 22.dp
+
+/**
+ * The radius slider: a round thumb on a rounded track. The slider is widened by half a thumb on
+ * each side, so the track itself lines up with the 24 dp gutter and the thumb's centre reaches its
+ * ends. The phone's edge back gesture is kept off it, so drags near either end aren't taken as Back.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RadiusSlider(value: Float, onChange: (Float) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val rest = MaterialTheme.colorScheme.surfaceVariant
+    Slider(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.padding(horizontal = 24.dp - THUMB_SIZE / 2).fillMaxWidth().keepClearOfBackGesture(),
+        thumb = {
+            Box(Modifier.size(THUMB_SIZE).shadow(2.dp, CircleShape).background(accent, CircleShape))
+        },
+        track = { state ->
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(rest)) {
+                Box(Modifier.fillMaxWidth(state.value.coerceIn(0f, 1f)).fillMaxHeight().background(accent))
+            }
+        },
+    )
+}
 
 /**
  * Which circles a place watches, as one field that opens into the list of choices: the chevron
