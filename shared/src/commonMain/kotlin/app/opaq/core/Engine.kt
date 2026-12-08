@@ -169,7 +169,11 @@ class Engine(
 
     /** A short invite link being looked up (#195), and the details events found for it so far. */
     private class Lookup(val short: ShortInvite) {
-        val events = mutableListOf<Event>()
+        /** Ids of events already looked at, so each is opened once. */
+        val ids = mutableSetOf<String>()
+
+        /** Details that opened and checked out, at most [MAX_LOOKUP_RESULTS]. */
+        val found = mutableListOf<InviteDetailsBody>()
     }
 
     /** Short links being looked up, by details tag. Memory only; guarded by [lookupMutex]. */
@@ -752,7 +756,7 @@ class Engine(
             var waited = 0L
             var foundAt = -1L
             while (true) {
-                val best = lookupMutex.withLock { lookup.events.toList() }.mapNotNull { InviteLinks.openDetails(it, short) }
+                val best = lookupMutex.withLock { lookup.found.toList() }
                     // The newest; a cancellation wins a tie, since it's only ever made after.
                     .maxWithOrNull(compareBy({ it.ts }, { it.cancelled }))
                 val synced = pool.isSynced(SUB_INVITES)
@@ -786,7 +790,9 @@ class Engine(
     /** Details events arriving on a tag in [detailsIndex]: a lookup's, or our own invite's coming back. */
     private suspend fun handleInviteDetails(event: Event) {
         val tag = event.tag("p") ?: return
-        lookupMutex.withLock { lookups[tag]?.let { l -> if (l.events.none { it.id == event.id }) l.events += event } }
+        val lookup = lookupMutex.withLock { lookups[tag]?.takeIf { l -> l.ids.size < MAX_LOOKUP_EVENTS && l.ids.add(event.id) } }
+        // Opened once, as it arrives; anything that doesn't check out is forgotten.
+        lookup?.let { l -> InviteLinks.openDetails(event, l.short)?.let { body -> lookupMutex.withLock { if (l.found.size < MAX_LOOKUP_RESULTS) l.found += body } } }
         // Our own invite's details came back from a relay: it has them, so the short link works.
         val mine = state.value.invites.firstOrNull {
             !it.detailsOnRelay && it.details?.contains("\"${event.id}\"") == true && InviteLinks.detailsTag(it.secret) == tag
@@ -1365,7 +1371,9 @@ class Engine(
         val online = relayConnected()
         noteShareStatuses(s)
         val t = now()
-        val location = if (s.shareBattery) location else location.copy(battery = null)
+        // With battery sharing off, nothing about the battery goes out, the low-battery status included.
+        val location = if (s.shareBattery) location
+        else location.copy(battery = null, status = location.status.takeUnless { it == MemberLocation.LOW_BATTERY })
         val seq = maxOf(s.lastSeq + 1, t * 1000)
         val sentTo = mutableListOf<String>()
         s.circles.forEach { c ->
@@ -1797,7 +1805,9 @@ class Engine(
             // Location requests (LocationRequestBody, sent by older versions) are no longer answered.
             else -> Unit
         }
-        update { it.copy(seenEventIds = (it.seenEventIds + event.id).takeLast(500)) }
+        // Written with the next save, at most every few seconds: anyone holding an invite link can
+        // send messages here, and each one mustn't cost a full rewrite of the saved state.
+        updateLocations { it.copy(seenEventIds = (it.seenEventIds + event.id).takeLast(500)) }
     }
 
     private suspend fun onJoinRequest(body: JoinRequestBody, ref: InboxRef) {
@@ -1901,28 +1911,29 @@ class Engine(
     private suspend fun onRoster(from: String, ts: Long, received: RosterCircle, v2Body: Boolean) {
         // A v2 roster must arrive as a v2 message (and v1 as v1), so neither can be misread as the other.
         if ((received.v >= 2) != v2Body) return
-        if (!validRoster(received)) return
-        // Names as people will see them (#208).
-        val rc = received.copy(name = cleanName(received.name), members = received.members.map { it.copy(name = cleanName(it.name)) })
         val s = state.value
-        val existing = s.circles.firstOrNull { it.id == rc.id }
-        val pending = s.pendingJoins.firstOrNull { it.circleId == rc.id }
-        val sameEpochKey = existing != null && rc.epoch == existing.epoch &&
-            (if (rc.v >= 2) rc.ctl == existing.ctlKeyHex else rc.key == existing.keyHex)
+        val existing = s.circles.firstOrNull { it.id == received.id }
+        val pending = s.pendingJoins.firstOrNull { it.circleId == received.id }
+        val sameEpochKey = existing != null && received.epoch == existing.epoch &&
+            (if (received.v >= 2) received.ctl == existing.ctlKeyHex else received.key == existing.keyHex)
         val trusted = when {
             // The admin can do anything: add people, rotate keys, change managers, hand over the role.
             // Within an epoch, only a roster at least as new as the last one: an old roster (say, the
             // one that made someone a manager) can't be passed on again to undo a later change.
             existing != null && from == existing.adminPubkey ->
-                rc.epoch > existing.epoch || (rc.epoch == existing.epoch && ts >= existing.adminRosterTs)
+                received.epoch > existing.epoch || (received.epoch == existing.epoch && ts >= existing.adminRosterTs)
             // Managers can only add people under the current key.
-            existing != null && from in existing.managers -> sameEpochKey && rc.admin == existing.adminPubkey
+            existing != null && from in existing.managers -> sameEpochKey && received.admin == existing.adminPubkey
             existing != null -> false
             // Joining: the roster must come from whoever invited us (the admin or a manager).
             pending != null -> from == pending.inviterPubkey
             else -> false
         }
         if (!trusted) return
+        // Only a roster from someone allowed to send one is looked at any further.
+        if (!validRoster(received)) return
+        // Names as people will see them (#208).
+        val rc = received.copy(name = cleanName(received.name), members = received.members.map { it.copy(name = cleanName(it.name)) })
         val fromAdmin = existing == null || from == existing.adminPubkey
         val newEpoch = existing == null || rc.epoch > existing.epoch
         // Within one key, rosters only add people (removal always rotates the key), so merge them.
@@ -2030,9 +2041,10 @@ class Engine(
     private suspend fun onRemoved(body: RemovedBody) {
         val circle = state.value.circles.firstOrNull { it.id == body.circle } ?: return
         if (body.from != circle.adminPubkey) return
-        // v2 notices name their recipient and end an epoch newer than ours: one sent to someone
-        // else, or an old one from before we were let back in, is ignored.
-        if (circle.version >= 2 && (body.to != myPubkey || (body.epoch ?: Int.MIN_VALUE) <= circle.epoch)) return
+        // A notice must name us as its recipient, so one sent to someone else can't be passed on.
+        if (body.to != myPubkey) return
+        // v2 notices also end an epoch newer than ours: an old one from before we were let back in is ignored.
+        if (circle.version >= 2 && (body.epoch ?: Int.MIN_VALUE) <= circle.epoch) return
         // A notice older than the admin's roster we hold belongs to an earlier membership (both
         // carry the admin's clock). Rejoining doesn't change the key, so one left on the relays
         // from a removal (the admin answers a roster request from someone who's out with
@@ -2169,7 +2181,7 @@ class Engine(
     private var pendingSave: Job? = null
 
     /**
-     * Like [update], for received locations only (#211): the state changes at once, so the map shows
+     * Like [update], for received locations and seen message ids (#211): the state changes at once, so the map shows
      * every update, but it's written at most once every [LOCATION_SAVE_MILLIS]. Otherwise a member
      * publishing every second would make this phone rewrite everything it stores every second. If the
      * app is killed before the write, the last few seconds of others' locations come back from relays.
@@ -2282,6 +2294,10 @@ class Engine(
         private const val SUB_CONTROL = "qm-ctl"
         private const val SUB_INVITES = "qm-inv"
         private const val SUB_JOIN_PREFIX = "qm-join-"
+
+        /** A short-link lookup looks at no more than this many events, and keeps this many that check out. */
+        private const val MAX_LOOKUP_EVENTS = 500
+        private const val MAX_LOOKUP_RESULTS = 10
         private const val LOOKUP_STEP_MILLIS = 200L
 
         /**

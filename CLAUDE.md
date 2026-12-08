@@ -82,7 +82,7 @@ androidApp/  Android host app.
                      long-press shortcuts, run through a see-through QuickActionActivity.
 
 site/        Static GitHub Pages site (pages.yml), no build step:
-             index.html   the public website (three.js from cdnjs, fonts from Google Fonts; a CSP meta tag
+             index.html   the public website (three.js r128 served from site/vendor with an integrity hash, fonts from Google Fonts; a CSP meta tag
                           allows only those). The demo map draws sf-map.json: downtown San Francisco
                           from OpenStreetMap (© OSM contributors, ODbL, credited on the page).
              report.html  "Report a problem" form (the app's Settings → Report a problem opens it; it has a
