@@ -1,0 +1,51 @@
+Run 47968631132 on pan-check (878b33329b0110ea90667f81d8795f971bfcc60a)
+14:12-08 02:14:39.231 D/AndroidRuntime( 6543): >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+15:12-08 02:14:39.236 I/AndroidRuntime( 6543): Using default boot image
+16:12-08 02:14:39.236 I/AndroidRuntime( 6543): Leaving lock profiling enabled
+211:12-08 02:14:39.404 D/AndroidRuntime( 6543): Calling main entry com.android.commands.am.Am
+1203:12-08 02:14:54.383 I/OpaqStore( 6570): mark zoom-out-slowly
+1373:12-08 02:14:59.511 I/OpaqStore( 6570): mark zoom-out-more
+1551:12-08 02:15:04.508 I/OpaqStore( 6570): mark zoom-in-slowly
+1593:12-08 02:15:05.206 W/TapAndPay( 5817): java.lang.NullPointerException: NfcAdapter is null
+1688:12-08 02:15:09.120 I/OpaqStore( 6570): mark zoom-in-more
+1714:12-08 02:15:13.493 I/OpaqStore( 6570): mark zoom-in-further
+1809:12-08 02:15:17.331 I/OpaqStore( 6570): mark fast-out
+1829:12-08 02:15:19.693 I/OpaqStore( 6570): mark fast-in
+1841:12-08 02:15:21.596 I/OpaqStore( 6570): mark fast-out-again
+1872:12-08 02:15:23.125 I/OpaqStore( 6570): mark fast-in-interrupted
+1890:12-08 02:15:25.369 I/OpaqStore( 6570): mark fling
+1920:12-08 02:15:26.928 I/OpaqStore( 6570): mark zoom-out-to-finish
+2004:12-08 02:15:32.796 I/OpaqStore( 6570): mark world-out-0
+2034:12-08 02:15:38.080 I/OpaqStore( 6570): mark world-out-1
+2544:12-08 02:15:43.882 I/OpaqStore( 6570): mark world-out-2
+2586:12-08 02:15:47.823 W/GLSUser ( 5817): [AppCertManager] Exception while requesting key: 
+2587:12-08 02:15:47.823 W/GLSUser ( 5817): java.util.concurrent.ExecutionException: avvw: Parse Proto Exception.
+2607:12-08 02:15:47.823 W/GLSUser ( 5817): Caused by: avvw: Parse Proto Exception.
+2718:12-08 02:15:49.528 I/OpaqStore( 6570): mark world-out-3
+2785:12-08 02:15:55.721 I/OpaqStore( 6570): mark pan-east-0
+2839:12-08 02:16:01.259 I/OpaqStore( 6570): mark pan-east-1
+2858:12-08 02:16:06.880 I/OpaqStore( 6570): mark pan-east-2
+2877:12-08 02:16:12.431 I/OpaqStore( 6570): mark pan-east-3
+2915:12-08 02:16:17.773 I/OpaqStore( 6570): mark pan-west-0
+2931:12-08 02:16:23.462 I/OpaqStore( 6570): mark pan-west-1
+2956:12-08 02:16:28.844 W/TapAndPay( 5817): java.lang.NullPointerException: NfcAdapter is null
+3026:12-08 02:16:28.868 E/cr_CronetUrlRequestContext( 1765): Exception in upload method
+3097:12-08 02:16:29.189 I/OpaqStore( 6570): mark pan-west-2
+3172:12-08 02:16:34.943 I/OpaqStore( 6570): mark pan-west-3
+3293:12-08 02:16:41.126 I/OpaqStore( 6570): map: android.widget.FrameLayout Rect(0, 0 - 1079, 2399)
+3294:12-08 02:16:41.126 I/OpaqStore( 6570): Total frames rendered: 1208
+3295:12-08 02:16:41.126 I/OpaqStore( 6570): Janky frames: 1184 (98.01%)
+3296:12-08 02:16:41.126 I/OpaqStore( 6570): Janky frames (legacy): 1208 (100.00%)
+3297:12-08 02:16:41.126 I/OpaqStore( 6570): 50th percentile: 97ms
+3298:12-08 02:16:41.126 I/OpaqStore( 6570): 90th percentile: 150ms
+3299:12-08 02:16:41.126 I/OpaqStore( 6570): 95th percentile: 150ms
+3300:12-08 02:16:41.126 I/OpaqStore( 6570): 99th percentile: 200ms
+3420:12-08 02:16:41.800 W/CorpusConfigHelper( 1765): android.util.MalformedJsonException: Use JsonReader.setLenient(true) to accept malformed JSON at line 123 column 2
+3456:12-08 02:16:41.831 W/A       ( 1765): DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@318b9e5)
+3482:12-08 02:16:41.888 W/A       ( 1765): DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@318b9e5)
+3505:12-08 02:16:41.897 W/A       ( 1765): com.google.android.apps.search.googleapp.discover.v.i: DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@318b9e5)
+3521:12-08 02:16:41.897 W/A       ( 1765): Caused by: DiscoverPrecheckException(precheckFailureReason=com.google.android.apps.search.googleapp.discover.w.a.c@318b9e5)
+3597:12-08 02:16:42.907 I/AndroidRuntime( 6543): VM exiting with result code 0.
+3718:12-08 02:16:44.088 W/AlarmManager( 5817): java.lang.IllegalArgumentException: alarm "NetworkLocationLocator" has short window length
+3761:12-08 02:16:46.614 I/ChimeraSrvcProxy( 5817): NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl
+3764:12-08 02:16:46.621 W/DemoModeController(  827): Error running demo command, intent=Intent { act=com.android.systemui.demo flg=0x400010 (has extras) } java.lang.NullPointerException

@@ -1,0 +1,8 @@
+map: android.widget.FrameLayout Rect(0, 0 - 1079, 2399)
+Total frames rendered: 1208
+Janky frames: 1184 (98.01%)
+Janky frames (legacy): 1208 (100.00%)
+50th percentile: 97ms
+90th percentile: 150ms
+95th percentile: 150ms
+99th percentile: 200ms
