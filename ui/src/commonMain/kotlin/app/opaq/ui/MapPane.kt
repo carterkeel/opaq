@@ -240,6 +240,7 @@ fun MapPane(
     // where blue text on navy is hard to read.
     val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
     val placeHalo = mapColor(darkMap, Color.White, NightHalo)
+    val placeHaloWidth by androidx.compose.animation.core.animateFloatAsState(if (darkMap) 2f else 1.5f, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "place outline")
     val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))
         FillLayer(id = "rough-fill", source = rough, color = feature["color"].convertToColor(), opacity = const(0.10f))
@@ -263,7 +264,7 @@ fun MapPane(
             textSize = const(12.sp),
             textColor = const(placeText),
             textHaloColor = const(placeHalo),
-            textHaloWidth = const(if (darkMap) 2.dp else 1.5.dp),
+            textHaloWidth = const(placeHaloWidth.dp),
         )
     }
     mapRef[0] = mapState
