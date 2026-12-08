@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -21,6 +22,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Also runs when iOS relaunches the app in the background for a significant location change.
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Post-quantum sealed DMs need CryptoKit's ML-KEM (iOS 26+). Set before the engine starts,
+        // so it makes this phone's ML-KEM key on first run. Older iOS stays on the classical seal.
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { MlKemPlatform.shared.bridge = CryptoKitMlKem() }
+        #endif
         OpaqIos.shared.start()
         // The Control Center toggle (OpaqControls) reads whether sharing is on from the App Group.
         OpaqShortcuts.shared.watchSharing { on in
@@ -41,3 +47,27 @@ private struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController { OpaqIosKt.MainViewController() }
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
+
+#if compiler(>=6.2)
+/// ML-KEM-768 for the shared code (`MlKemBridge`). Keys are 64-byte seeds (d || z), the same form
+/// BouncyCastle takes on Android, so backups move between platforms.
+@available(iOS 26.0, *)
+final class CryptoKitMlKem: NSObject, MlKemBridge {
+    func publicKey(seed: Data) -> Data? {
+        (try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil))?.publicKey.rawRepresentation
+    }
+
+    /// The ciphertext followed by the 32-byte shared secret.
+    func encapsulate(publicKey: Data) -> Data? {
+        guard let key = try? MLKEM768.PublicKey(rawRepresentation: publicKey),
+              let result = try? key.encapsulate() else { return nil }
+        return result.encapsulated + result.sharedSecret.withUnsafeBytes { Data($0) }
+    }
+
+    func decapsulate(seed: Data, ciphertext: Data) -> Data? {
+        guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil),
+              let secret = try? key.decapsulate(ciphertext) else { return nil }
+        return secret.withUnsafeBytes { Data($0) }
+    }
+}
+#endif
