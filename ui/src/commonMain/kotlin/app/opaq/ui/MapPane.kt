@@ -130,17 +130,14 @@ private const val STREET_ZOOM = 15.5
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
-/** OpenFreeMap's dark style, for people who turn on Settings → Display → Dark map. */
-private const val DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
-
-private fun mapStyle(dark: Boolean): BaseStyle = BaseStyle.Uri(if (dark) DARK_STYLE_URL else STYLE_URL)
+/**
+ * OpenFreeMap's Liberty style, light or dark: the dark map is the same style recoloured in place
+ * ([rememberNightPaint]), so it can fade between the two without reloading.
+ */
+private val MapStyle: BaseStyle = BaseStyle.Uri(STYLE_URL)
 
 /** Text the map must show for OpenFreeMap / OpenMapTiles / OpenStreetMap data. */
 const val MAP_ATTRIBUTION = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
-
-/** The credits' colour: the map has its own light or dark look, so the phone's theme would make them vanish on it. */
-fun mapCreditColor(darkMap: Boolean): androidx.compose.ui.graphics.Color =
-    if (darkMap) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f) else Palette.Ink.copy(alpha = 0.65f)
 
 /** Rotation is off, as it was with the Android-only map. */
 private val Interactions = MapInteractions(MapInteractions.Standard) {
@@ -239,7 +236,12 @@ fun MapPane(
             }
         }
     }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    // Place names: the accent on a white outline, or white on a dark outline on the dark map,
+    // where blue text on navy is hard to read.
+    val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
+    val placeHalo = mapColor(darkMap, Color.White, NightHalo)
+    val placeHaloWidth by androidx.compose.animation.core.animateFloatAsState(if (darkMap) 2f else 1.5f, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "place outline")
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))
         FillLayer(id = "rough-fill", source = rough, color = feature["color"].convertToColor(), opacity = const(0.10f))
         LineLayer(
@@ -260,12 +262,13 @@ fun MapPane(
             textField = format(span(feature["name"].asString())),
             textFont = const(listOf("Noto Sans Bold")),
             textSize = const(12.sp),
-            textColor = const(Palette.Ultramarine),
-            textHaloColor = const(Color.White),
-            textHaloWidth = const(1.5.dp),
+            textColor = const(placeText),
+            textHaloColor = const(placeHalo),
+            textHaloWidth = const(placeHaloWidth.dp),
         )
     }
     mapRef[0] = mapState
+    val nightCover = rememberNightPaint(mapState, darkMap)
 
     // Regroup every half zoom level, as the map zooms.
     LaunchedEffect(mapState) {
@@ -374,6 +377,7 @@ fun MapPane(
                 PinLabels(groups)
             },
         )
+        NightCover(nightCover)
         // MapLibre puts a point that's off screen at the screen's edge, so people far off to one side
         // were drawn stuck to it while panning. They're placed from the camera's own centre instead.
         // Drawn over the map in one canvas that follows the camera every frame, rather than as map
@@ -453,7 +457,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
         put("type", "Point")
         putJsonArray("coordinates") { add(lon); add(lat) }
     }.toString()
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val areaSource = rememberGeoJsonSource(GeoJsonData.JsonString(area))
         FillLayer(id = "pick-fill", source = areaSource, color = const(Palette.Ultramarine), opacity = const(0.15f))
         LineLayer(id = "pick-edge", source = areaSource, color = const(Palette.Ultramarine), width = const(2.dp))
@@ -474,6 +478,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             strokeWidth = const(2.dp),
         )
     }
+    val nightCover = rememberNightPaint(mapState, darkMap)
     BoxWithConstraints(modifier) {
         val widthDp = maxWidth.value.toDouble()
         // The area about a third of the map's width across.
@@ -499,6 +504,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             uiOptions = remember { overlayMapUiOptions() },
             overlay = {},
         )
+        NightCover(nightCover)
     }
 }
 
@@ -651,7 +657,7 @@ internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
 fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus: List<HistoryPoint>?, modifier: Modifier = Modifier, darkMap: Boolean = false, animate: Boolean = true, showStops: Boolean = true) {
     var lines by remember(segments) { mutableStateOf(historyLines(segments, PathMap.EMPTY)) }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val lineSource = rememberGeoJsonSource(GeoJsonData.JsonString(lines))
         val stopSource = rememberGeoJsonSource(GeoJsonData.JsonString(stops))
         LineLayer(
@@ -669,6 +675,7 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
             strokeWidth = const(2.dp),
         )
     }
+    val nightCover = rememberNightPaint(mapState, darkMap)
     LaunchedEffect(mapState, points, focus) {
         val frame = focus?.takeIf { it.isNotEmpty() } ?: points
         if (frame.isEmpty()) return@LaunchedEffect
@@ -700,6 +707,7 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
             }
         }
         MaplibreMap(modifier = Modifier.fillMaxSize(), state = mapState, cameraConstraints = worldFills(maxHeight), interactions = Interactions, uiOptions = remember { overlayMapUiOptions() }, overlay = {})
+        NightCover(nightCover)
     }
 }
 

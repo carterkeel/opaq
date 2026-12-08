@@ -53,6 +53,11 @@ const val THEME_DARK = "dark"
 /** Dark, with a pure black background instead of Ink (OLED screens, night). */
 const val THEME_MIDNIGHT = "midnight"
 
+/** Values of [AppState.mapMode]: dark after sunset and light after sunrise (the default), or always light or dark. */
+const val MAP_AUTO = "auto"
+const val MAP_LIGHT = "light"
+const val MAP_DARK = "dark"
+
 /** Everything the app persists. Stored encrypted on the device. */
 @Serializable
 data class AppState(
@@ -87,8 +92,14 @@ data class AppState(
     val profiles: Map<String, MemberProfile> = emptyMap(),
     /** Show other people's profile photos; off shows everyone's initial avatar instead. */
     val showPhotos: Boolean = true,
-    /** Draw the map with the dark style. Off (the light map) unless turned on in Settings. */
+    /** The old "Dark map" switch, from before [mapMode]. Only read to carry its choice over: on becomes [MAP_DARK]. */
     val darkMap: Boolean = false,
+    /**
+     * The map's colours: [MAP_AUTO] (dark between sunset and sunrise where you are, worked out on
+     * this phone), [MAP_LIGHT] or [MAP_DARK]. Null until chosen: see [mapModeOrDefault]. A string,
+     * so a value from a newer version can't make saved state unreadable; anything unknown is [MAP_AUTO].
+     */
+    val mapMode: String? = null,
     /** The app's colours: [THEME_SYSTEM] (follow the phone), [THEME_LIGHT], [THEME_DARK] or [THEME_MIDNIGHT]. A string, so
      *  a value from a newer version can't make saved state unreadable; anything unknown follows the phone. */
     val themeMode: String = THEME_SYSTEM,
@@ -467,3 +478,10 @@ data class LocationSample(
     val heading: Float?,
     val time: Long,
 )
+
+/** The map setting in effect: the one chosen, else dark for whoever had the old "Dark map" switch on, else automatic. */
+val AppState.mapModeOrDefault: String
+    get() = when (val chosen = mapMode ?: if (darkMap) MAP_DARK else MAP_AUTO) {
+        MAP_LIGHT, MAP_DARK -> chosen
+        else -> MAP_AUTO
+    }

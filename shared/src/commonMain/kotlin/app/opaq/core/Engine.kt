@@ -16,6 +16,9 @@ import app.opaq.core.model.DEFAULT_RELAYS
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
 import app.opaq.core.model.THEME_DARK
+import app.opaq.core.model.MAP_AUTO
+import app.opaq.core.model.MAP_DARK
+import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.THEME_LIGHT
 import app.opaq.core.model.THEME_MIDNIGHT
 import app.opaq.core.model.THEME_SYSTEM
@@ -420,7 +423,10 @@ class Engine(
 
     suspend fun setShowPhotos(on: Boolean) = update { it.copy(showPhotos = on) }
 
-    suspend fun setDarkMap(on: Boolean) = update { it.copy(darkMap = on) }
+    suspend fun setMapMode(mode: String) {
+        require(mode == MAP_AUTO || mode == MAP_LIGHT || mode == MAP_DARK) { "Unknown map mode" }
+        update { it.copy(mapMode = mode) }
+    }
 
     suspend fun setThemeMode(mode: String) {
         require(mode == THEME_SYSTEM || mode == THEME_LIGHT || mode == THEME_DARK || mode == THEME_MIDNIGHT) { "Unknown theme" }

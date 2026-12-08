@@ -85,6 +85,10 @@ import app.opaq.core.model.Precision
 import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.AppState
 import app.opaq.core.model.Invite
+import app.opaq.core.model.MAP_AUTO
+import app.opaq.core.model.MAP_DARK
+import app.opaq.core.model.MAP_LIGHT
+import app.opaq.core.model.mapModeOrDefault
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_LIGHT
 import app.opaq.core.model.THEME_MIDNIGHT
@@ -158,7 +162,7 @@ private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation
     val ground = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxWidth()) {
         if (shown.isNotEmpty()) {
-            key(state.darkMap) { HistoryMap(shown, segments, null, Modifier.matchParentSize(), darkMap = state.darkMap, animate = false, showStops = false) }
+            HistoryMap(shown, segments, null, Modifier.matchParentSize(), darkMap = LocalMapDark.current, animate = false, showStops = false)
             Box(
                 Modifier.matchParentSize()
                     .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.25f), 0.3f to ground.copy(alpha = 0.5f), 0.55f to ground.copy(alpha = 0.88f), 0.7f to ground))
@@ -187,7 +191,7 @@ private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation
  * floats over it, and a plain bar fades in behind it once the page scrolls.
  */
 @Composable
-private fun ProfileScaffold(onBack: () -> Unit, darkMap: Boolean, content: @Composable ColumnScope.() -> Unit) {
+private fun ProfileScaffold(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     val ground = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize()) {
@@ -205,12 +209,12 @@ private fun ProfileScaffold(onBack: () -> Unit, darkMap: Boolean, content: @Comp
                 .height(64.dp),
         )
         // The status bar fade, as on the home screen: stronger when a dark theme sits over a light map.
-        val clash = LocalDarkTheme.current && !darkMap
+        val clash = statusBarClash()
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(ground.copy(alpha = if (clash) 0.92f else 0.72f)))
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(ground.copy(alpha = 0.72f + 0.2f * clash)))
             Box(
-                Modifier.fillMaxWidth().height(if (clash) 36.dp else 28.dp)
-                    .background(Brush.verticalGradient(listOf(ground.copy(alpha = if (clash) 0.92f else 0.72f), ground.copy(alpha = if (clash) 0.6f else 0.35f), ground.copy(alpha = 0f)))),
+                Modifier.fillMaxWidth().height(28.dp + 8.dp * clash)
+                    .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0.72f + 0.2f * clash), ground.copy(alpha = 0.35f + 0.25f * clash), ground.copy(alpha = 0f)))),
             )
         }
         Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).height(64.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -245,7 +249,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val haptics = rememberHaptics()
     val platform = LocalPlatform.current
 
-    ProfileScaffold(onBack, state.darkMap) {
+    ProfileScaffold(onBack) {
         val subtitle = when {
             isMe -> "This is you"
             contact?.label != null && published.isNotBlank() && published != contact.label -> "Calls themself “$published”"
@@ -816,6 +820,7 @@ fun SettingsSectionScreen(
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     var showHistoryDays by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
+    var showMapMode by remember { mutableStateOf(false) }
     var showAppIcon by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var showRelays by remember { mutableStateOf(false) }
@@ -886,7 +891,7 @@ fun SettingsSectionScreen(
                     }
                 }
                 SwitchRow("Show profile photos", "Off shows everyone's initial instead", state.showPhotos, AppIcons.Face) { actions.setShowPhotos(it) }
-                SwitchRow("Dark map", "Darker map colors, easier on the eyes at night", state.darkMap, AppIcons.Moon) { actions.setDarkMap(it) }
+                SettingsRow("Map", mapModeLabel(state.mapModeOrDefault), AppIcons.Moon, onClick = { showMapMode = true })
             }
 
             SettingsSection.Privacy -> {
@@ -1017,6 +1022,9 @@ fun SettingsSectionScreen(
     if (showTheme) {
         ThemeSheet(state.themeMode, onPick = { mode -> showTheme = false; actions.setThemeMode(mode) }, onDismiss = { showTheme = false })
     }
+    if (showMapMode) {
+        MapModeSheet(state.mapModeOrDefault, onPick = { mode -> showMapMode = false; actions.setMapMode(mode) }, onDismiss = { showMapMode = false })
+    }
     if (showHistoryDays) {
         HistoryDaysSheet(state.historyDays, onPick = { days ->
             showHistoryDays = false
@@ -1045,6 +1053,29 @@ private fun themeLabel(mode: String) = when (mode) {
     THEME_DARK -> "Dark"
     THEME_MIDNIGHT -> "Midnight"
     else -> "System default"
+}
+
+private fun mapModeLabel(mode: String) = when (mode) {
+    MAP_LIGHT -> "Always light"
+    MAP_DARK -> "Always dark"
+    else -> "Dark after sunset"
+}
+
+/** Settings → Appearance → Map: dark after sunset where you are (the default), or always light or dark. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MapModeSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text("Map", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
+            Caption("Dark after sunset turns the map dark when the sun sets where you are, and light again at sunrise. It's worked out on this phone; nothing is looked up online.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
+            listOf(MAP_AUTO, MAP_LIGHT, MAP_DARK).forEach { mode ->
+                SettingsRow(mapModeLabel(mode), onClick = { onPick(mode) }) {
+                    if (mode == current) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
 }
 
 /** Settings → Appearance → Theme: follow the phone (the default), or always light, dark or midnight. */

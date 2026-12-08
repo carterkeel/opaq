@@ -165,7 +165,10 @@ fun OpaqScreens(
     var consentShown by remember { mutableStateOf(false) }
     val consentDue = recovery == null && !showSetup && state.sharing && actions.consentDue()
 
-    CompositionLocalProvider(LocalPlatform provides platform, LocalPinGate provides pinGate) {
+    // Dark maps after sunset where you are, unless Settings → Appearance → Map says otherwise.
+    val mapDark = rememberMapDark(state, me)
+
+    CompositionLocalProvider(LocalPlatform provides platform, LocalPinGate provides pinGate, LocalMapDark provides mapDark) {
         OpaqTheme(state.themeMode) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 // Backgrounds, the map and the people sheet reach the screen edges; each screen keeps

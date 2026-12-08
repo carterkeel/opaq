@@ -1,0 +1,91 @@
+package app.opaq.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The dark map's colours: Liberty's paint recoloured to a navy that matches the app. */
+class NightMapTest {
+    private fun color(e: kotlinx.serialization.json.JsonElement?) = assertNotNull(NightMap.parseColor(assertNotNull(e).jsonPrimitive.content))
+
+    @Test
+    fun readsTheColourFormatsStylesUse() {
+        assertEquals(NightMap.Rgba(255.0, 255.0, 255.0, 1.0), NightMap.parseColor("#fff"))
+        assertEquals(NightMap.Rgba(248.0, 244.0, 240.0, 1.0), NightMap.parseColor("#f8f4f0"))
+        assertEquals(NightMap.Rgba(158.0, 189.0, 255.0, 1.0), NightMap.parseColor("rgb(158,189,255)"))
+        assertEquals(0.7, NightMap.parseColor("rgba(255,255,255,0.7)")!!.a)
+        val orange = NightMap.parseColor("hsl(26,87%,62%)")!!.toHsl()
+        assertTrue(kotlin.math.abs(orange.h - 26) < 1 && kotlin.math.abs(orange.l - 0.62) < 0.01)
+        assertEquals(0.84, NightMap.parseColor("hsla(0,3%,85%,0.84)")!!.a)
+        assertNull(NightMap.parseColor("interpolate"))
+        assertNull(NightMap.parseColor("zoom"))
+    }
+
+    @Test
+    fun landIsDarkNavyAndWaterDarkerStill() {
+        val land = color(NightMap.recolor("background", null, "background", "background-color", JsonPrimitive("#f8f4f0"))).toHsl()
+        val water = color(NightMap.recolor("water", "water", "fill", "fill-color", JsonPrimitive("rgb(158,189,255)"))).toHsl()
+        // Dark, but not black: a navy like the app's dark screens.
+        assertTrue(land.l in 0.12..0.25 && land.h in 210.0..235.0, "land $land")
+        assertTrue(water.l in 0.06..0.16, "water $water")
+        assertTrue(land.l - water.l >= 0.05, "land and water must stay apart: $land, $water")
+    }
+
+    @Test
+    fun roadsStandOutFromTheLand() {
+        val land = NightMap.LAND.l
+        for (id in listOf("road_minor", "road_trunk_primary", "road_motorway", "bridge_street")) {
+            val road = color(NightMap.recolor(id, "transportation", "line", "line-color", JsonPrimitive("#fff"))).toHsl()
+            assertTrue(road.l - land >= 0.09, "$id $road")
+        }
+    }
+
+    @Test
+    fun labelsTurnLightOnDarkHalos() {
+        val text = color(NightMap.recolor("label_city", "place", "symbol", "text-color", JsonPrimitive("#000"))).toHsl()
+        val street = color(NightMap.recolor("highway-name-minor", "transportation_name", "symbol", "text-color", JsonPrimitive("#666"))).toHsl()
+        assertTrue(text.l > 0.9, "text $text")
+        assertTrue(street.l > 0.8, "street names $street")
+        // Every label gets a solid dark outline, street names too (Liberty gives them none).
+        val halo = NightMap.otherNightPaint("symbol", patterned = false).getValue("text-halo-color").first
+        assertTrue(color(halo).toHsl().l < NightMap.LAND.l, "halo $halo")
+        assertTrue(color(halo).a > 0.9)
+    }
+
+    @Test
+    fun zoomExpressionsKeepTheirShape() {
+        val light = Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],9,"hsla(0,3%,85%,0.84)",12,"hsla(35,57%,88%,0.49)"]""")
+        val night = assertNotNull(NightMap.recolor("landuse_residential", "landuse", "fill", "fill-color", light)) as JsonArray
+        assertEquals(7, night.size)
+        assertEquals("interpolate", night[0].jsonPrimitive.content)
+        assertEquals(9, night[3].jsonPrimitive.content.toInt())
+        // Each colour keeps its own transparency.
+        assertEquals(0.84, color(night[4]).a)
+        assertEquals(0.49, color(night[6]).a)
+        assertTrue(color(night[4]).toHsl().l < 0.3)
+    }
+
+    @Test
+    fun readsColoursAsMapLibreNativeGivesThemBack() {
+        // The map reads paint back with colours as ["rgba", r, g, b, a], in zoom expressions too.
+        val water = assertNotNull(NightMap.recolor("water", "water", "fill", "fill-color", Json.parseToJsonElement("""["rgba",158,189,255,1]""")))
+        assertTrue(color(water).toHsl().l < 0.16)
+        val road = Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],5,["rgba",240,140,60,1],6,["rgba",255,200,130,1]]""")
+        val night = assertNotNull(NightMap.recolor("road_motorway", "transportation", "line", "line-color", road)) as JsonArray
+        assertEquals(7, night.size)
+        assertTrue(color(night[4]).toHsl().l < 0.5)
+        // An expression that only looks like one is left alone.
+        assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["rgba",["get","r"],0,0,1]""")))
+    }
+
+    @Test
+    fun nothingToChangeGivesNull() {
+        assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["get","colour"]""")))
+    }
+}
