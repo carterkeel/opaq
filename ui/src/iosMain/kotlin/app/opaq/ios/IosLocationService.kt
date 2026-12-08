@@ -267,9 +267,10 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             while (isActive) {
                 val now = nowSeconds()
                 // The loop wakes at least every 30 s, so a longer gap means iOS froze the app.
-                if (!sleptSinceTick && now - lastTick > FROZEN_SECONDS) engine.diagnostic("iOS froze Opaq for ${(now - lastTick + 30) / 60} min")
+                if (!sleeping && !sleptSinceTick && now - lastTick > FROZEN_SECONDS) engine.diagnostic("iOS froze Opaq for ${(now - lastTick + 30) / 60} min")
                 lastTick = now
-                sleptSinceTick = false
+                // Keep the flag while asleep: the tick that follows a wake-up is not a freeze either.
+                if (!sleeping) sleptSinceTick = false
                 if (engine.consentDue() && now - lastReminderAt > 24 * 3600) {
                     lastReminderAt = now
                     notifier.sharingReminder()
