@@ -47,14 +47,17 @@ class GroupLayoutTest {
     }
 
     @Test
-    fun mostRecentlyMovedIsLargest() {
-        val r = GroupLayout.radii(listOf(30.0, 7200.0, 600.0), 12.0, 28.0, 20.0)
-        assertEquals(28.0, r[0], 1e-9)
-        assertEquals(12.0, r[1], 1e-9)
-        assertTrue(r[2] > 12.0 && r[2] < 28.0)
-        assertEquals(listOf(20.0), GroupLayout.radii(listOf(5.0), 12.0, 28.0, 20.0))
-        // Everyone moved about the same time: all the same, halfway.
-        assertEquals(listOf(20.0, 20.0), GroupLayout.radii(listOf(100.0, 110.0), 12.0, 28.0, 20.0))
+    fun sizedByRankInTheGroup() {
+        // Most recent largest (only one), the longest ago small, the rest medium in order.
+        val r = GroupLayout.radii(listOf(600.0, 30.0, 7200.0, 900.0, 650.0, 40.0, 100.0, 3000.0), 8.0, 10.0, 13.0, 19.0, 14.0)
+        assertEquals(19.0, r[1])
+        assertEquals(1, r.count { it == 19.0 })
+        assertEquals(8.0, r[2]); assertEquals(8.0, r[7])
+        assertTrue(r[5] >= r[6] && r[6] >= r[0] && r[0] >= r[4] && r[4] >= r[3])
+        assertTrue(r[5] <= 13.0 && r[3] >= 10.0)
+        assertEquals(listOf(14.0), GroupLayout.radii(listOf(5.0), 8.0, 10.0, 13.0, 19.0, 14.0))
+        // Two people: one large, one medium. Same time: still exactly one largest.
+        assertEquals(listOf(19.0, 13.0), GroupLayout.radii(listOf(100.0, 100.0), 8.0, 10.0, 13.0, 19.0, 14.0))
     }
 
     @Test

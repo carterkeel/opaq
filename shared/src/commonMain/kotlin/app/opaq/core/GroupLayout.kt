@@ -6,7 +6,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -173,17 +172,28 @@ object GroupLayout {
 
     /**
      * Each face's radius in a group of people whose [ages] (seconds since each last moved) are
-     * given: whoever moved most recently is largest, at [maxRadius], whoever moved longest ago
-     * smallest, at [minRadius], on a log scale so minutes matter more than hours. When everyone
-     * moved at about the same time they're all halfway. One person on their own gets [single].
+     * given, by how recently each moved compared with the others: whoever moved most recently is
+     * the one largest face ([large]), the quarter who moved longest ago (at least one, in groups of
+     * three or more) are small ([small]), and everyone between is medium, from [mediumHigh] down to
+     * [mediumLow] in order. Ties go to whoever comes first. One person on their own gets [single].
      */
-    fun radii(ages: List<Double>, minRadius: Double, maxRadius: Double, single: Double): List<Double> {
-        if (ages.size == 1) return listOf(single)
-        val a = ages.map { ln(1 + max(0.0, it) / 60.0) }
-        val lo = a.minOrNull() ?: return emptyList()
-        val hi = a.maxOrNull() ?: return emptyList()
-        if (hi - lo < SAME_TIME) return ages.map { (minRadius + maxRadius) / 2 }
-        return a.map { minRadius + (maxRadius - minRadius) * (hi - it) / (hi - lo) }
+    fun radii(ages: List<Double>, small: Double, mediumLow: Double, mediumHigh: Double, large: Double, single: Double): List<Double> {
+        val n = ages.size
+        if (n == 0) return emptyList()
+        if (n == 1) return listOf(single)
+        val order = ages.indices.sortedWith(compareBy({ ages[it] }, { it }))
+        val smallCount = if (n < 3) 0 else maxOf(1, n / 4)
+        val mediums = n - 1 - smallCount
+        val out = DoubleArray(n)
+        order.forEachIndexed { rank, i ->
+            out[i] = when {
+                rank == 0 -> large
+                rank > mediums -> small
+                mediums <= 1 -> mediumHigh
+                else -> mediumHigh + (mediumLow - mediumHigh) * (rank - 1) / (mediums - 1)
+            }
+        }
+        return out.toList()
     }
 
     /**
@@ -233,9 +243,6 @@ object GroupLayout {
 
     /** The golden angle, for fanning out people in the same place evenly. */
     private const val GOLDEN = 2.399963229728653
-
-    /** Log-scale spread under which people count as having moved at the same time (about a minute). */
-    private const val SAME_TIME = 0.7
 
     /** Faces count as neighbours while their backdrops are within this share of touching. */
     private const val NEAR = 1.35f

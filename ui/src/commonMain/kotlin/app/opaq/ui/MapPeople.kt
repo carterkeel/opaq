@@ -69,7 +69,7 @@ internal class PinArranger {
         fun pin(g: List<Int>) = built.getOrPut(g) { build(g.map { ordered[it] }, g.map { xy[it] }, nowSeconds) }
         // Pins that would still be drawn over each other once laid out (a big group is wider than
         // the people in it are apart) are joined into one group.
-        val groups = GroupLayout.mergeOverlapping(Grouping.group(ordered.map { it.lat to it.lon }, zoom), 0.0) { g ->
+        val groups = GroupLayout.mergeOverlapping(Grouping.group(ordered.map { it.lat to it.lon }, zoom, MapPins.GROUP_GAP.toDouble()), 0.0) { g ->
             val p = pin(g)
             val tip = g.fold(Offset.Zero) { a, i -> a + xy[i] } / g.size.toFloat()
             val margin = if (p.grouped) MapPins.MARGIN else 0f
@@ -91,7 +91,9 @@ internal class PinArranger {
         }
         val key = members.joinToString(",") { it.id }
         val ages = members.map { now - GroupLayout.lastMoved(it.location) }
-        val radii = GroupLayout.radii(ages, MapPins.MIN_FACE / 2.0, MapPins.MAX_FACE / 2.0, MapPins.SINGLE_FACE / 2.0).map { it.toFloat() }
+        val radii = GroupLayout.radii(
+            ages, MapPins.SMALL_FACE / 2.0, MapPins.MEDIUM_LOW / 2.0, MapPins.MEDIUM_HIGH / 2.0, MapPins.LARGE_FACE / 2.0, MapPins.SINGLE_FACE / 2.0,
+        ).map { it.toFloat() }
         val middle = xy.fold(Offset.Zero) { a, o -> a + o } / xy.size.toFloat()
         val spread = xy.maxOf { (it - middle).getDistance() }.coerceAtLeast(1e-3f)
         val dirs = xy.map { (it - middle) / spread }
@@ -117,14 +119,15 @@ internal class PinArranger {
 }
 
 // The values each person's pin animates, all in screen dp: face centre, pointer tip, face radius,
-// backdrop margin round the face, pointer width.
+// backdrop margin round the face, and how much of a pin of their own they have (1 on their own,
+// 0 in a group): their own pointer grows out of or shrinks into their face with it.
 private const val FX = 0
 private const val FY = 1
 private const val TX = 2
 private const val TY = 3
 private const val RADIUS = 4
 private const val MARGIN = 5
-private const val ARROW = 6
+private const val SINGLE = 6
 private const val VALUES = 7
 
 /** Critically damped, so a glide never overshoots; settles in about [MapPins.SETTLE_MILLIS]. */
@@ -133,6 +136,12 @@ private const val OMEGA = 5.8f * 1000f / MapPins.SETTLE_MILLIS
 /** How long someone takes to pop onto or off the map, and the gap between one person and the next. */
 private const val POP_MILLIS = 280L
 private const val POP_STAGGER_MILLIS = 45L
+
+/** How long a group's pointer takes to grow out of or shrink back into its backdrop. */
+private const val NECK_MILLIS = 300L
+
+/** Faces this many dp further from a group's pointer tip than the nearest one still widen its neck, less and less. */
+private const val NECK_REACH = 8f
 
 /**
  * Moves everyone's pin smoothly as groups form and split (#146).
@@ -143,15 +152,17 @@ private const val POP_STAGGER_MILLIS = 45L
  * the faces are rearranged), the offset takes up the difference, so what's drawn carries on from
  * exactly where it was, at the speed it was going, and glides to its new place: nothing teleports,
  * even when a glide is interrupted by another. All of this runs while drawing, not composing.
+ *
+ * Pointers are always drawn joined to what they belong to. Someone on their own has a pointer
+ * coming out of their own face, turned towards their spot, so it travels with the face. A group has
+ * one pointer of its own ([Neck]) that grows out of its backdrop when the group forms and shrinks
+ * back into it when the group goes, drawn from the faces nearest its tip.
  */
 internal class PeopleAnimator {
     class Person(var group: PinGroup, var index: Int, var born: Long) {
         val e = FloatArray(VALUES)
         val v = FloatArray(VALUES)
         var leftAt = -1L
-
-        /** Where the shape above the pointer's tip ends, in dp above the tip (smoothed). */
-        var attach = Float.NaN
 
         // As drawn in the last frame, in dp.
         val now = FloatArray(VALUES)
@@ -161,14 +172,22 @@ internal class PeopleAnimator {
         var order = 0
     }
 
+    /** A group's pointer: who's in the group, and when it started growing or shrinking. */
+    class Neck(val ids: List<String>, var born: Long) {
+        var diedAt = -1L
+    }
+
     val people = LinkedHashMap<String, Person>()
+    private val necks = LinkedHashMap<String, Neck>()
     private var seen: List<PinGroup>? = null
     private var lastMs = -1L
+    private var nowMs = 0L
     private var moving = false
     private val tips = HashMap<PinGroup, Offset?>()
 
     /** Advances to [nowMs] for [groups]; [project] puts a person's spot on screen (dp). Returns whether anything is still moving. */
     fun frame(groups: List<PinGroup>, project: (MapMarker) -> Offset?, nowMs: Long): Boolean {
+        this.nowMs = nowMs
         tips.clear()
         fun tip(g: PinGroup): Offset? = tips.getOrPut(g) {
             var x = 0f; var y = 0f
@@ -181,7 +200,7 @@ internal class PeopleAnimator {
             out[TX] = t.x; out[TY] = t.y
             out[RADIUS] = g.radii[i]
             out[MARGIN] = if (g.grouped) MapPins.MARGIN else 0f
-            out[ARROW] = if (g.grouped) MapPins.GROUP_ARROW else MapPins.SINGLE_ARROW
+            out[SINGLE] = if (g.grouped) 0f else 1f
             return true
         }
         // After a rest (only the camera moved, if anything), a new glide starts from its first frame.
@@ -200,9 +219,11 @@ internal class PeopleAnimator {
                 val c = v + OMEGA * e
                 p.e[k] = (e + c * dt) * decay
                 p.v[k] = (v - OMEGA * c * dt) * decay
-                if (abs(p.e[k]) < 0.05f && abs(p.v[k]) < 0.5f) { p.e[k] = 0f; p.v[k] = 0f } else busy = true
+                if (abs(p.e[k]) < 0.02f && abs(p.v[k]) < 0.2f) { p.e[k] = 0f; p.v[k] = 0f } else busy = true
                 p.now[k] = goal[k] + p.e[k]
             }
+            p.now[SINGLE] = p.now[SINGLE].coerceIn(0f, 1f)
+            p.now[MARGIN] = p.now[MARGIN].coerceAtLeast(0f)
             if (p.leftAt >= 0) {
                 val f = ((nowMs - p.leftAt).toFloat() / POP_MILLIS).coerceIn(0f, 1f)
                 p.scale = 1 - f * f * (3 - 2 * f)
@@ -217,26 +238,18 @@ internal class PeopleAnimator {
             p.shown = p.scale > 0.001f
         }
         done.forEach { people.remove(it) }
-        // Where each pointer joins the shape above it: the lowest edge straight above its tip, so it
-        // stays attached while faces glide past.
-        val list = people.values.filter { it.shown }
-        val k = 1 - exp(-dt / 0.06f)
-        for (p in list) {
-            val tx = p.now[TX]; val ty = p.now[TY]
-            var best = Float.NaN
-            for (q in list) {
-                val r = (q.now[RADIUS] + q.now[MARGIN]) * q.scale
-                val dx = abs(tx - q.now[FX])
-                if (dx >= r) continue
-                val bottom = q.now[FY] + sqrt(r * r - dx * dx)
-                if (bottom < ty - 1f && (best.isNaN() || bottom > best)) best = bottom
-            }
-            val raw = (if (best.isNaN()) p.now[FY] + p.now[RADIUS] * p.scale else best) - ty
-            if (p.attach.isNaN() || dt == 0f) p.attach = raw else p.attach += (raw - p.attach) * k
-            if (abs(raw - p.attach) > 0.2f) busy = true
-        }
+        necks.entries.removeAll { (_, n) -> n.diedAt >= 0 && nowMs - n.diedAt >= NECK_MILLIS }
+        if (necks.values.any { neckScale(it) < 1f }) busy = true
         moving = busy
         return busy
+    }
+
+    /** How far a group's pointer has grown, 0 to 1. */
+    private fun neckScale(n: Neck): Float {
+        val grow = ((nowMs - n.born).toFloat() / NECK_MILLIS).coerceIn(0f, 1f)
+        val shrink = if (n.diedAt < 0) 1f else 1 - ((nowMs - n.diedAt).toFloat() / NECK_MILLIS).coerceIn(0f, 1f)
+        val f = minOf(grow, shrink)
+        return f * f * (3 - 2 * f)
     }
 
     private fun sync(groups: List<PinGroup>, nowMs: Long, target: (PinGroup, Int, FloatArray) -> Boolean) {
@@ -274,28 +287,57 @@ internal class PeopleAnimator {
         people.filter { (id, p) -> id !in present && p.leftAt < 0 }.values
             .sortedBy { it.group.members[it.index].lon }
             .forEachIndexed { k, p -> p.leftAt = nowMs + k * POP_STAGGER_MILLIS; p.order = -1 }
+        // A new group's pointer grows out of its backdrop; one that's gone shrinks back into it.
+        val keys = groups.filter { it.grouped }.map { it.key }.toSet()
+        necks.values.forEach { n -> if (n.diedAt < 0 && n.ids.joinToString(",") !in keys) n.diedAt = nowMs }
+        groups.filter { it.grouped }.forEach { g ->
+            val n = necks[g.key]
+            if (n == null) {
+                // A group that was already on the map (the map just opened, or a circle was switched to) shows its pointer at once with its faces.
+                val fresh = g.members.all { people[it.id]?.let { p -> p.born >= nowMs } ?: true }
+                necks[g.key] = Neck(g.ids, if (fresh) nowMs - NECK_MILLIS else nowMs)
+            } else if (n.diedAt >= 0) {
+                // Back before it had gone: grow again from where it had shrunk to.
+                n.born = nowMs - (neckScale(n) * NECK_MILLIS).toLong()
+                n.diedAt = -1
+            }
+        }
     }
 
     /** Draws the pins as they are now: one shadow, the white backdrops and pointers, then the faces. */
     fun DrawScope.drawPins(painters: Map<String, Painter>, keyOf: (MapMarker) -> String, hits: FaceHits) {
         val u = density
         val list = people.values.filter { it.shown }.sortedBy { it.order }
-        if (list.isEmpty()) { hits.faces = emptyList(); return }
+        if (list.isEmpty()) { hits.faces = emptyList(); hits.necks = emptyList(); return }
         val n = list.size
         val xs = FloatArray(n) { list[it].now[FX] }
         val ys = FloatArray(n) { list[it].now[FY] }
+        val faceR = FloatArray(n) { list[it].now[RADIUS] * list[it].scale }
         val back = FloatArray(n) { (list[it].now[RADIUS] + list[it].now[MARGIN]) * list[it].scale }
+        val index = HashMap<String, Int>(n * 2)
+        list.forEachIndexed { i, p -> index[p.group.members[p.index].id] = i }
         // Pockets only between faces in groups (singles have no backdrop of their own beyond their face).
         val grouped = FloatArray(n) { if (list[it].now[MARGIN] > 0.5f) back[it] else 0f }
         val pockets = GroupLayout.pockets(xs, ys, grouped)
+        // Each group's pointer, as a filled outline in dp.
+        val neckShapes = ArrayList<NeckShape>()
+        for ((_, neck) in necks) {
+            val members = neck.ids.mapNotNull { index[it] }
+            if (members.isEmpty()) continue
+            val tipX = members.sumOf { list[it].now[TX].toDouble() }.toFloat() / members.size
+            val tipY = members.sumOf { list[it].now[TY].toDouble() }.toFloat() / members.size
+            val alpha = members.maxOf { list[it].alpha }
+            neckShape(Offset(tipX, tipY), members.map { Triple(xs[it], ys[it], back[it]) }, neckScale(neck))
+                ?.let { neckShapes += NeckShape(it, alpha, neck.ids, tipX, tipY) }
+        }
         var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
         list.forEachIndexed { i, p ->
-            l = minOf(l, xs[i] - back[i], p.now[TX] - p.now[ARROW]); r = maxOf(r, xs[i] + back[i], p.now[TX] + p.now[ARROW])
+            l = minOf(l, xs[i] - back[i], p.now[TX] - MapPins.SINGLE_ARROW); r = maxOf(r, xs[i] + back[i], p.now[TX] + MapPins.SINGLE_ARROW)
             t = minOf(t, ys[i] - back[i]); b = maxOf(b, ys[i] + back[i], p.now[TY])
         }
         // Only as large as the screen needs, however far off it people are.
         val area = Rect(maxOf(l - 12, -40f) * u, maxOf(t - 12, -40f) * u, minOf(r * u + 12 * u, size.width + 40 * u), minOf(b * u + 12 * u, size.height + 40 * u))
-        if (area.width <= 0f || area.height <= 0f) { hits.faces = emptyList(); return }
+        if (area.width <= 0f || area.height <= 0f) { hits.faces = emptyList(); hits.necks = emptyList(); return }
         fun shape(grow: Float, color: Color) {
             pockets.forEach { k ->
                 drawPath(
@@ -303,18 +345,30 @@ internal class PeopleAnimator {
                     color.copy(alpha = k.alpha * minOf(list[k.a].alpha, list[k.b].alpha, list[k.c].alpha)),
                 )
             }
+            neckShapes.forEach { s ->
+                drawPath(Path().apply { s.points.forEachIndexed { k, o -> if (k == 0) moveTo(o.x * u, o.y * u + grow) else lineTo(o.x * u, o.y * u) }; close() }, color.copy(alpha = s.alpha))
+            }
             list.forEachIndexed { i, p ->
                 val a = p.alpha
                 if (a <= 0f) return@forEachIndexed
-                // The pointer: its base reaches up inside the shape above its tip, so they join.
-                val w = p.now[ARROW] * p.scale / 2
-                val tipX = p.now[TX] * u; val tipY = p.now[TY] * u
-                val baseY = tipY + (p.attach - MapPins.ARROW_INSET * p.scale) * u
-                // Shrinking away, the pointer shrinks towards the shape rather than off its tip.
-                val tipNow = baseY + (tipY - baseY) * p.scale
-                if (p.attach < 0f) {
+                // Someone's own pointer comes out of their own face, turned towards their spot, and
+                // grows out of it or shrinks back into it as they leave or join a group.
+                val s = p.now[SINGLE] * p.scale
+                val dx = p.now[TX] - xs[i]; val dy = p.now[TY] - ys[i]
+                val d = hypot(dx, dy)
+                if (s > 0.01f && d > faceR[i] + 0.5f) {
+                    val ux = dx / d; val uy = dy / d
+                    val inset = minOf(MapPins.ARROW_INSET * p.scale, faceR[i] * 0.8f)
+                    val bx = xs[i] + ux * (faceR[i] - inset); val by = ys[i] + uy * (faceR[i] - inset)
+                    val w = MapPins.SINGLE_ARROW * p.scale / 2
+                    val tipX = bx + (p.now[TX] - bx) * s; val tipY = by + (p.now[TY] - by) * s
                     drawPath(
-                        Path().apply { moveTo(tipX - w * u - grow, baseY - grow); lineTo(tipX + w * u + grow, baseY - grow); lineTo(tipX, tipNow + grow); close() },
+                        Path().apply {
+                            moveTo((bx - uy * w) * u, (by + ux * w) * u)
+                            lineTo((bx + uy * w) * u, (by - ux * w) * u)
+                            lineTo(tipX * u + ux * grow, tipY * u + uy * grow)
+                            close()
+                        },
                         color.copy(alpha = a),
                     )
                 }
@@ -322,9 +376,9 @@ internal class PeopleAnimator {
             }
         }
         // One soft shadow under everything: each layer drawn solid, then faded as a whole, so overlaps don't darken.
-        for (spread in floatArrayOf(3.5f, 2f, 0.8f)) {
+        for (spread in floatArrayOf(3f, 1.8f, 0.7f)) {
             drawContext.canvas.saveLayer(area, Paint().apply { alpha = 0.07f })
-            translate(0f, 1.5f * u) { shape(spread * u, Color.Black) }
+            translate(0f, 1.2f * u) { shape(spread * u, Color.Black) }
             drawContext.canvas.restore()
         }
         shape(0f, Color.White)
@@ -332,17 +386,63 @@ internal class PeopleAnimator {
         list.forEachIndexed { i, p ->
             val m = p.group.members[p.index]
             val painter = painters[keyOf(m)]
-            val radius = p.now[RADIUS] * p.scale
-            if (painter != null && radius > 0f) {
-                val side = radius * 2 * u
+            if (painter != null && faceR[i] > 0f) {
+                val side = faceR[i] * 2 * u
                 translate(xs[i] * u - side / 2, ys[i] * u - side / 2) { with(painter) { draw(Size(side, side), alpha = p.alpha) } }
             }
             if (p.leftAt < 0) {
-                faces += FaceHits.Face(xs[i], ys[i], radius, back[i], m.id, if (p.group.grouped) p.group.ids else null, p.now[TX], p.now[TY], p.now[ARROW] / 2, p.attach)
+                faces += FaceHits.Face(xs[i], ys[i], faceR[i], back[i], m.id, if (p.group.grouped) p.group.ids else null, p.now[TX], p.now[TY])
             }
         }
         hits.faces = faces
+        hits.necks = neckShapes.filter { s -> necks[s.ids.joinToString(",")]?.diedAt == -1L }.map { s ->
+            FaceHits.Neck(s.ids, s.points.minOf { it.x }, s.points.minOf { it.y }, s.points.maxOf { it.x }, s.points.maxOf { it.y })
+        }
     }
+
+    private class NeckShape(val points: List<Offset>, val alpha: Float, val ids: List<String>, val tipX: Float, val tipY: Float)
+}
+
+/**
+ * A group's pointer: from [tip] up to the faces nearest it ([circles]: centre and backdrop radius),
+ * along lines that meet those faces' edges at a tangent, so pointer and backdrop read as one shape
+ * with no seam, and filling the gap between the faces it comes out of. [grown] from 0 (shrunk back
+ * into the backdrop) to 1. Null when the tip is inside the backdrop.
+ */
+private fun neckShape(tip: Offset, circles: List<Triple<Float, Float, Float>>, grown: Float): List<Offset>? {
+    if (grown <= 0.01f) return null
+    val gaps = circles.map { (x, y, r) -> hypot(tip.x - x, tip.y - y) - r }
+    val nearest = gaps.indices.minByOrNull { gaps[it] } ?: return null
+    if (gaps[nearest] <= 0.5f) return null
+    // Shrunk, the tip draws back to the nearest face's edge.
+    val (nx, ny, nr) = circles[nearest]
+    val nd = hypot(tip.x - nx, tip.y - ny)
+    val edge = Offset(nx + (tip.x - nx) / nd * nr, ny + (tip.y - ny) / nd * nr)
+    val t = edge + (tip - edge) * grown
+    // Faces nearly as close as the nearest widen the neck; further ones less and less, so it never jumps.
+    class Side(val angle: Float, val point: Offset, val centre: Offset)
+    val sides = ArrayList<Side>()
+    circles.forEachIndexed { k, (x, y, r) ->
+        val reach = 1 - (gaps[k] - gaps[nearest]) / NECK_REACH
+        if (reach <= 0f) return@forEachIndexed
+        val rr = r * reach.coerceAtMost(1f)
+        val d = hypot(t.x - x, t.y - y)
+        if (d <= rr + 0.01f) return@forEachIndexed
+        val ux = (t.x - x) / d; val uy = (t.y - y) / d
+        val beta = kotlin.math.acos(rr / d)
+        val cb = kotlin.math.cos(beta); val sb = kotlin.math.sin(beta)
+        for (sign in floatArrayOf(-1f, 1f)) {
+            val px = x + rr * (ux * cb - uy * sb * sign)
+            val py = y + rr * (uy * cb + ux * sb * sign)
+            // Angle seen from the tip, 0 straight up, negative to the left.
+            sides += Side(kotlin.math.atan2(px - t.x, -(py - t.y)), Offset(px, py), Offset(x, y))
+        }
+    }
+    if (sides.isEmpty()) return null
+    val left = sides.minBy { it.angle }
+    val right = sides.maxBy { it.angle }
+    return if (left.centre == right.centre) listOf(t, left.point, left.centre, right.point)
+    else listOf(t, left.point, left.centre, right.centre, right.point)
 }
 
 /** A face's size as it pops in, [f] from 0 to 1: grows quickly, a little past full size, and settles. */
@@ -404,7 +504,7 @@ internal fun MapOverlayScope.PinLabels(groups: List<PinGroup>) {
             Box(
                 Modifier
                     .placedAt(org.maplibre.spatialk.geojson.Position(lon, lat), Alignment.BottomCenter)
-                    .size(MapPins.GROUP_ARROW.dp, MapPins.GROUP_TAIL.dp)
+                    .size((MapPins.GROUP_TAIL * 2).dp, MapPins.GROUP_TAIL.dp)
                     .semantics { contentDescription = "${g.members.size} people here" },
             )
         }
@@ -415,12 +515,15 @@ internal fun MapOverlayScope.PinLabels(groups: List<PinGroup>) {
 internal class FaceHits {
     /**
      * A face as drawn, in screen dp: its centre and [radius], its backdrop's radius, who it is,
-     * its group's people (null on their own), and its pointer's tip, half width and top.
+     * its group's people (null on their own), and its pointer's tip.
      */
     class Face(
         val x: Float, val y: Float, val radius: Float, val backdrop: Float, val id: String, val group: List<String>?,
-        val tipX: Float, val tipY: Float, val halfArrow: Float, val attach: Float,
+        val tipX: Float, val tipY: Float,
     )
+
+    /** A group's pointer, by the box round it. */
+    class Neck(val ids: List<String>, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
     sealed class Hit {
         class Person(val id: String) : Hit()
@@ -430,18 +533,17 @@ internal class FaceHits {
     }
 
     var faces: List<Face> = emptyList()
+    var necks: List<Neck> = emptyList()
 
     /** What's under [at] (screen dp): the front face there, else a group's backdrop or pointer. */
     fun at(at: DpOffset): Hit? {
         val x = at.x.value; val y = at.y.value
         val list = faces
         list.asReversed().firstOrNull { hypot(it.x - x, it.y - y) <= it.radius + TOUCH_SLOP }?.let { return Hit.Person(it.id) }
-        val behind = list.asReversed().firstOrNull { f ->
-            f.group != null && (hypot(f.x - x, f.y - y) <= f.backdrop + TOUCH_SLOP ||
-                (abs(x - f.tipX) <= f.halfArrow + TOUCH_SLOP && y <= f.tipY + TOUCH_SLOP && y >= f.tipY + f.attach - TOUCH_SLOP))
-        } ?: return null
-        val ids = behind.group ?: return null
-        val members = list.filter { it.group == ids }
+        val ids = list.asReversed().firstOrNull { f -> f.group != null && hypot(f.x - x, f.y - y) <= f.backdrop + TOUCH_SLOP }?.group
+            ?: necks.lastOrNull { n -> x >= n.left - TOUCH_SLOP && x <= n.right + TOUCH_SLOP && y >= n.top - TOUCH_SLOP && y <= n.bottom + TOUCH_SLOP }?.ids
+            ?: return null
+        val members = list.filter { it.group == ids }.ifEmpty { return null }
         val area = DpRect(
             members.minOf { it.x - it.radius }.dp, members.minOf { it.y - it.radius }.dp,
             members.maxOf { it.x + it.radius }.dp, members.maxOf { it.y + it.radius }.dp,
@@ -450,6 +552,6 @@ internal class FaceHits {
     }
 
     private companion object {
-        const val TOUCH_SLOP = 4f
+        const val TOUCH_SLOP = 6f
     }
 }
