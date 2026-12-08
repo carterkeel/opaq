@@ -103,8 +103,8 @@ internal fun hexColor(hex: String): Color =
  */
 @Composable
 internal fun MapOverlayScope.WorldEdges(dark: Boolean, lon: Double, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
-    val north = if (dark) Color(0xFF1B1B1D) else Color(0xFF9EBDFF)
-    val south = if (dark) Color(0xFF0C0C0C) else Color(0xFFE0ECEC)
+    val north = mapColor(dark, Color(0xFF9EBDFF), NightEdges.north)
+    val south = mapColor(dark, Color(0xFFE0ECEC), NightEdges.south)
     val at = lon.takeIf { it.isFinite() } ?: 0.0
     Box(
         Modifier.placedAt(org.maplibre.spatialk.geojson.Position(at, -WORLD_EDGE_LAT), Alignment.TopCenter)
@@ -116,6 +116,12 @@ internal fun MapOverlayScope.WorldEdges(dark: Boolean, lon: Double, width: andro
             .size(width * 2, height)
             .drawBehind { drawRect(north) },
     )
+}
+
+/** The Arctic Ocean and Antarctic ice as the dark map paints them. */
+private object NightEdges {
+    val north = nightOf("water", "water", "fill", "fill-color", "rgb(158,189,255)")
+    val south = nightOf("landcover_ice", "landcover", "fill", "fill-color", "rgba(224, 236, 236, 1)")
 }
 
 /** Just inside Web Mercator's edge (85.0511°), so the fill overlaps the map by a hair and no seam shows. */

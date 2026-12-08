@@ -1,7 +1,12 @@
 package app.opaq.core
 
 import app.opaq.core.crypto.toHex
+import app.opaq.core.model.AppState
+import app.opaq.core.model.MAP_AUTO
+import app.opaq.core.model.MAP_DARK
+import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.Member
+import app.opaq.core.model.mapModeOrDefault
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_MIDNIGHT
 import app.opaq.core.model.THEME_SYSTEM
@@ -54,6 +59,23 @@ class EngineTest {
         val restored = engine()
         restored.importBackup(e.exportBackup("correct horse battery"), "correct horse battery")
         assertFalse(restored.state.value.shareBattery)
+    }
+
+    @Test
+    fun mapGoesDarkAfterSunsetUnlessChosenOtherwise() = runTest {
+        // New installs, and anyone who never turned on the old "Dark map" switch: automatic.
+        assertEquals(MAP_AUTO, AppState().mapModeOrDefault)
+        // Whoever had it on keeps a dark map all day.
+        assertEquals(MAP_DARK, AppState(darkMap = true).mapModeOrDefault)
+        // A value from a newer version reads as automatic.
+        assertEquals(MAP_AUTO, AppState(mapMode = "sepia").mapModeOrDefault)
+
+        val e = engine()
+        e.setMyName("Me")
+        e.setMapMode(MAP_LIGHT)
+        assertEquals(MAP_LIGHT, e.state.value.mapModeOrDefault)
+        assertFailsWith<IllegalArgumentException> { e.setMapMode("sepia") }
+        assertEquals(MAP_LIGHT, e.state.value.mapModeOrDefault)
     }
 
     @Test

@@ -80,7 +80,7 @@ class Actions(
     fun setSharing(on: Boolean) = launchAction(after = { if (on) platform.ensureSharingService() }) { engine.setSharing(on) }
     fun setShareBattery(on: Boolean) = launchAction { engine.setShareBattery(on) }
     fun setShowPhotos(on: Boolean) = launchAction { engine.setShowPhotos(on) }
-    fun setDarkMap(on: Boolean) = launchAction { engine.setDarkMap(on) }
+    fun setMapMode(mode: String) = launchAction { engine.setMapMode(mode) }
     fun setThemeMode(mode: String) = launchAction { engine.setThemeMode(mode) }
     fun setPeoplePanelHidden(hidden: Boolean) = launchAction { engine.setPeoplePanelHidden(hidden) }
     fun setLastCircle(circleId: String) = launchAction { engine.setLastCircle(circleId) }

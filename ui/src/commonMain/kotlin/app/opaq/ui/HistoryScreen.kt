@@ -230,11 +230,11 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                     .clip(RoundedCornerShape((20f * (1f - grow)).dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                key(state.darkMap) { HistoryMap(shown, segments, focus, Modifier.fillMaxSize(), darkMap = state.darkMap) }
+                HistoryMap(shown, segments, focus, Modifier.fillMaxSize(), darkMap = LocalMapDark.current)
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
-                    color = mapCreditColor(state.darkMap),
+                    color = mapCreditColor(),
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
                 // A round button in the app's surface colour, like the other buttons over maps.

@@ -382,7 +382,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 PlacePickerMap(
-                    at.first, at.second, radius, state.darkMap,
+                    at.first, at.second, radius, LocalMapDark.current,
                     onPick = { lat, lon -> at = lat to lon; picked = null },
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
