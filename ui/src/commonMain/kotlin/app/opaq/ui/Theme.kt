@@ -174,24 +174,24 @@ fun verifiedGreen(): Color = if (LocalDarkTheme.current) Palette.GreenDark else 
  * [GROUP_TAIL] long, whose tip is the group's middle. All in dp.
  */
 object MapPins {
-    const val SINGLE_FACE = 30f
-    const val SMALL_FACE = 16f
-    const val MEDIUM_LOW = 20f
-    const val MEDIUM_HIGH = 25f
-    const val LARGE_FACE = 36f
-    const val GAP = 3f
-    const val MARGIN = 3.5f
+    const val SINGLE_FACE = 39f
+    const val SMALL_FACE = 21f
+    const val MEDIUM_LOW = 26f
+    const val MEDIUM_HIGH = 32.5f
+    const val LARGE_FACE = 47f
+    const val GAP = 4f
+    const val MARGIN = 4.5f
 
     /** Pins closer than this are grouped. */
-    const val GROUP_GAP = SINGLE_FACE + 4f
+    const val GROUP_GAP = SINGLE_FACE + 5f
 
     /** How far a pointer shows below its face or backdrop, and a single pin's pointer's width at its base. */
-    const val SINGLE_TAIL = 12f
-    const val GROUP_TAIL = 13f
-    const val SINGLE_ARROW = 20f
+    const val SINGLE_TAIL = 15.5f
+    const val GROUP_TAIL = 17f
+    const val SINGLE_ARROW = 26f
 
     /** How far a single pin's pointer reaches up inside its face, so the two join with no gap. */
-    const val ARROW_INSET = 10f
+    const val ARROW_INSET = 13f
 
     /** Roughly how long a face takes to glide into or out of a group, in ms. */
     const val SETTLE_MILLIS = 420
