@@ -25,5 +25,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
+	<key>OpaqAppGroup</key>
+	<string>group.$(OPAQ_APP_ID)</string>
 </dict>
 </plist>

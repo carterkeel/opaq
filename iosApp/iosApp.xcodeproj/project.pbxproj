@@ -87,6 +87,7 @@
 		E54CFA7ADFA99C68ED68B1AD /* OpaqControls.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpaqControls.entitlements; sourceTree = "<group>"; };
 		F543015C899423D4B01CEB2E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FBCF1A8F3C18DB071E824C1E /* OpaqWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpaqWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		"TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Opaq.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -154,6 +155,14 @@
 				16F85ECB83B5CDDDFD049667 /* OpaqControlIntents.swift */,
 			);
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		"TEMP_147EE33A-DC09-4D2B-8AD9-FA71A8F59812" /* iosApp */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */,
+			);
+			path = iosApp;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -384,6 +393,7 @@
 		};
 		11814011E7D6EC822BFBC66D /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -432,7 +442,6 @@
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				OPAQ_APP_ID = me.opaq.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -482,6 +491,7 @@
 		};
 		6C824A6EB4BAD43AE2A4BB29 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_04857B83-5D6E-48EC-AFA9-5A00DC6CA017" /* Opaq.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -537,7 +547,6 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				OPAQ_APP_ID = me.opaq.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";

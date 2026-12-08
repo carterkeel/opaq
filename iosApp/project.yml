@@ -11,9 +11,33 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    # The one place the app id lives: the extension and watch app ids and the watch app's companion
-    # id all follow it. To build with your own team, change this (not the three ids).
-    OPAQ_APP_ID: me.opaq.app
+# OPAQ_APP_ID (the app id the other ids follow) and your DEVELOPMENT_TEAM come from Opaq.xcconfig and
+# an optional Local.xcconfig (see Local.xcconfig.example). Don't set a team on a target here.
+configFiles:
+  Debug: Opaq.xcconfig
+  Release: Opaq.xcconfig
+# Shared schemes, so Xcode lists them for everyone. Pick "Opaq Watch" (not "Opaq") to run on an Apple Watch.
+schemes:
+  Opaq:
+    build:
+      targets:
+        Opaq: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  Opaq Watch:
+    build:
+      targets:
+        OpaqWatch: all
+    run:
+      config: Debug
 targets:
   Opaq:
     type: application
@@ -30,7 +54,7 @@ targets:
       path: iosApp/Opaq.entitlements
       properties:
         # Lets the Control Center extension read whether sharing is on (OpaqSharedState).
-        com.apple.security.application-groups: [group.me.opaq.app]
+        com.apple.security.application-groups: [group.$(OPAQ_APP_ID)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(OPAQ_APP_ID) # me.opaq.app as listed on the App Store and Google Play
@@ -78,13 +102,14 @@ targets:
     entitlements:
       path: OpaqControls/OpaqControls.entitlements
       properties:
-        com.apple.security.application-groups: [group.me.opaq.app]
+        com.apple.security.application-groups: [group.$(OPAQ_APP_ID)]
     info:
       path: OpaqControls/Info.plist
       properties:
         CFBundleDisplayName: Opaq
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        OpaqAppGroup: group.$(OPAQ_APP_ID)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

@@ -117,15 +117,17 @@ xcrun simctl launch booted me.opaq.app
 
 Only `iosApp/project.yml` is edited by hand. After changing it, run `xcodegen` in `iosApp/` (`brew install xcodegen`) and commit the regenerated project too.
 
-### Install on your own iPhone
+### Installing on your own iPhone and Apple Watch
 
-A free Apple account is enough for your own phones:
+A free Apple account is enough for your own devices.
 
-1. Connect the iPhone by USB. On the phone, turn on **Settings → Privacy & Security → Developer Mode** (it restarts).
-2. In Xcode, select the **Opaq** target → **Signing & Capabilities**, choose your personal team, and if Xcode says the bundle identifier is taken, change it to something unique such as `app.opaq.yourname`. Don't commit that change.
-3. Pick the phone as the run destination and press **Run**. The first time, trust your developer certificate on the phone under **Settings → General → VPN & Device Management**.
+1. Copy `iosApp/Local.xcconfig.example` to `iosApp/Local.xcconfig` (git ignores it). Set `DEVELOPMENT_TEAM` to your team ID (Xcode → Settings → Accounts) and `OPAQ_APP_ID` to an app id of your own, such as `com.yourname.opaq`. It applies to the iPhone app, the Control Center extension and the watch app together, so don't change ids or teams per target in Xcode.
+2. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode** (it restarts). Do the same on the watch (on the watch, or in the Watch app on the iPhone).
+3. Connect the iPhone by USB, keep the watch unlocked and on your wrist, and wait for the watch to show up in Xcode → Window → Devices and Simulators.
+4. Run the **Opaq** scheme on the iPhone. The first time, trust your developer certificate under **Settings → General → VPN & Device Management**.
+5. Run the **OpaqWatch** scheme on the watch once, so it is registered in the provisioning profile, then open Opaq on the watch.
 
-With a free account the app stops opening after **7 days**; press Run again to renew it. Giving builds to other people needs TestFlight, which needs the paid Apple Developer Program.
+With a free account the apps stop opening after **7 days**; press Run again to renew them. Giving builds to other people needs TestFlight, which needs the paid Apple Developer Program.
 
 ### How iOS differs in the two-phone test
 

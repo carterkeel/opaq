@@ -1,0 +1,6 @@
+// Build settings shared by the iPhone app, the Control Center extension and the Apple Watch app.
+// To build with your own team, don't edit this: copy Local.xcconfig.example to Local.xcconfig
+// (git ignores it) and set your values there.
+OPAQ_APP_ID = me.opaq.app
+
+#include? "Local.xcconfig"
