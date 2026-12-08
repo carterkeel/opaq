@@ -154,8 +154,9 @@ private fun ProfileHeader(info: AvatarInfo, title: String, subtitle: String?, on
 private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation?, actions: Actions, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val today = remember { localDayStart(epochSeconds()) }
     var points by remember(pubkey) { mutableStateOf<List<HistoryPoint>>(emptyList()) }
+    val reload = rememberHistoryReload()
     LaunchedEffect(pubkey, state.historyDays, loc?.time) {
-        if (state.historyDays > 0) actions.history(pubkey, today, localDayStart(today + 25 * 3600)) { points = it }
+        if (state.historyDays > 0) points = reload.load(pubkey to state.historyDays) { actions.history(pubkey, today, localDayStart(today + 25 * 3600)) }
     }
     val shown = remember(points, loc) { points.ifEmpty { listOfNotNull(loc?.let { HistoryPoint(it.time, it.lat, it.lon) }) } }
     val segments = remember(shown) { HistorySegments.build(shown) }

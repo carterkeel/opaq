@@ -141,11 +141,14 @@ class LocationHistory(private val files: HistoryFiles) {
         return names.lastOrNull()?.let { readFile(key, it).maxByOrNull { p -> p.t } }
     }
 
-    private fun readFile(key: ByteArray, name: String): List<HistoryPoint> =
-        files.read(name).flatMap { line ->
+    private fun readFile(key: ByteArray, name: String): List<HistoryPoint> {
+        // Worked out once per file, not once per line: a busy day is thousands of lines (#271).
+        val conversation = conversationKey(key)
+        return files.read(name).flatMap { line ->
             // A line from an older key, or cut short by a crash mid-write, is skipped.
-            runCatching { json.decodeFromString(points, Nip44.decrypt(line, conversationKey(key))) }.getOrDefault(emptyList())
+            runCatching { json.decodeFromString(points, Nip44.decrypt(line, conversation)) }.getOrDefault(emptyList())
         }
+    }
 
     private fun conversationKey(key: ByteArray) = Nip44.conversationKeyFromSecret(key, "qm-history")
 

@@ -65,6 +65,7 @@ import app.opaq.core.HistorySegments
 import app.opaq.core.LocationHistory
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
+import kotlinx.coroutines.delay
 
 /** Colour of an activity on the history map and in the list. */
 internal fun activityColorHex(a: Activity): String = when (a) {
@@ -90,12 +91,10 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
     var points by remember { mutableStateOf<List<HistoryPoint>?>(null) }
     // Reload when the day changes, history settings change, or a new update arrives today.
     val latest = state.locations[circleId]?.get(pubkey)?.time
+    val reload = rememberHistoryReload()
     LaunchedEffect(day, state.historyDays, if (day == today) latest else null) {
-        val requested = day
-        actions.history(pubkey, requested, nextDay) { loaded ->
-            // Loads run on the app scope and can finish out of order: drop one for a day no longer shown.
-            if (requested == day) points = loaded
-        }
+        // Leaving this day (or this screen) cancels the load, so a stale one is never shown.
+        points = reload.load(day to state.historyDays) { actions.history(pubkey, day, nextDay) }
     }
     val segments = remember(points) { HistorySegments.build(points.orEmpty()) }
     // The selected stretch, by index. Cleared on another day, and when a reload changes how many
@@ -342,3 +341,36 @@ fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit)
         }
     }
 }
+
+/**
+ * Spaces out history reloads (#271). While someone is moving, an update arrives every ~10 s, and
+ * each one used to re-read and re-decrypt the whole day, rebuild its stretches and redo the drawn
+ * path against the roads on screen. Late in a long day that's a lot of work every few seconds, and
+ * loads that couldn't be cancelled piled up behind each other until the app ran out of memory.
+ *
+ * A load for something new ([load]'s key: another day, person or history setting) runs at once.
+ * A reload for the same key, because a new update came in, waits until [RELOAD_SECONDS] after the
+ * last load; newer updates in the meantime restart the effect, which still waits only that long.
+ */
+internal class HistoryReload {
+    private var loadedFor: Any? = null
+    private var loadedAt = 0L
+
+    suspend fun load(key: Any, read: suspend () -> List<HistoryPoint>): List<HistoryPoint> {
+        if (key == loadedFor) {
+            val wait = loadedAt + RELOAD_SECONDS - epochSeconds()
+            if (wait > 0) delay(wait * 1000)
+        }
+        val loaded = read()
+        loadedFor = key
+        loadedAt = epochSeconds()
+        return loaded
+    }
+
+    companion object {
+        const val RELOAD_SECONDS = 30L
+    }
+}
+
+@Composable
+internal fun rememberHistoryReload(): HistoryReload = remember { HistoryReload() }

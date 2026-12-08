@@ -45,11 +45,18 @@ class Actions(
         }
     }
 
-    /** Reads location history for [pubkey] between [from] and [to] (seconds) and hands it back on the main thread. */
-    fun history(pubkey: String, from: Long, to: Long, onResult: (List<HistoryPoint>) -> Unit) {
-        scope.launch {
-            val points = runCatching { engine.history(pubkey, from, to) }.getOrDefault(emptyList())
-            withContext(Dispatchers.Main) { onResult(points) }
+    /**
+     * Reads location history for [pubkey] between [from] and [to] (seconds), off the main thread.
+     * Called from the screen's own effect, so a load for a screen that has gone, or for a day no
+     * longer shown, is dropped rather than queued up behind newer ones on the app scope (#271).
+     */
+    suspend fun history(pubkey: String, from: Long, to: Long): List<HistoryPoint> = withContext(Dispatchers.Default) {
+        try {
+            engine.history(pubkey, from, to)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 
