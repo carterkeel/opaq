@@ -805,7 +805,7 @@ private fun historyStops(segments: List<HistorySegment>): String = buildJsonObje
  * copy of the world nearest the centre ([Grouping.offsetFrom]). The centre is asked of the map once
  * per camera position. A tilted or turned map ([at] gives null) is left to the map's own projection.
  */
-internal class FlatProjection(private val screenOf: (Position) -> DpOffset) {
+internal class FlatProjection(private val screenOf: (Position) -> DpOffset?) {
     private var camera: CameraPosition? = null
     private var centre: DpOffset? = null
 
