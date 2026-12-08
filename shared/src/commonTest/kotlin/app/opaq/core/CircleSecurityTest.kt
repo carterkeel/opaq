@@ -574,6 +574,7 @@ class CircleSecurityTest {
         val invite = InviteLinks.decode(a.engine.createInvite(c.id))!!
         b.engine.acceptInvite(invite, scannedInPerson = true)
         assertEquals(setOf("wss://ben.example", "wss://ana.example"), b.client.status.value.keys)
+        assertEquals(setOf("wss://ana.example"), b.client.limited.keys, "the invite's relay is limited to the join")
         assertEquals(listOf("wss://ben.example"), b.engine.state.value.relays, "not saved")
         sync(a, b)
         a.engine.approve(a.engine.state.value.joinRequests.single().id)
@@ -858,9 +859,10 @@ class CircleSecurityTest {
         val a = Phone("Ana"); val b = Phone("Ben")
         val id = circleWith(a, b)
         clock += 60
-        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock - 3 * 3600, id))
+        val epoch = a.circle(id)!!.epoch
+        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock - 3 * 3600, id, to = a.me, epoch = epoch))
         assertTrue(a.circle(id)!!.members.any { it.pubkey == b.me }, "from before Ben joined: a replay")
-        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock, id))
+        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock, id, to = a.me, epoch = epoch))
         assertFalse(a.circle(id)!!.members.any { it.pubkey == b.me })
     }
 
@@ -871,13 +873,13 @@ class CircleSecurityTest {
         val id = circleWith(a, b)
         val epoch = a.circle(id)!!.epoch
         clock += 60
-        deliver(a, a, id, app.opaq.core.protocol.LeftBody(a.me, clock, id))
+        deliver(a, a, id, app.opaq.core.protocol.LeftBody(a.me, clock, id, to = a.me, epoch = epoch))
         val c = a.circle(id)!!
         assertEquals(a.me, c.adminPubkey)
         assertEquals(setOf(a.me, b.me), c.members.map { it.pubkey }.toSet())
         assertEquals(epoch, c.epoch, "no rotation")
         // Still handles messages afterwards.
-        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock, id))
+        deliver(b, a, id, app.opaq.core.protocol.LeftBody(b.me, clock, id, to = a.me, epoch = epoch))
         assertFalse(a.circle(id)!!.members.any { it.pubkey == b.me })
     }
 

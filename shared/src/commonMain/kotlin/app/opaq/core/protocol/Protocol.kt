@@ -158,7 +158,14 @@ data class RemovedBody(
 /** A member tells the admin they left, so the admin can rotate the key without them. */
 @Serializable
 @SerialName("left")
-data class LeftBody(override val from: String, override val ts: Long, val circle: String) : Body()
+data class LeftBody(
+    override val from: String,
+    override val ts: Long,
+    val circle: String,
+    /** Who it's for (the admin) and the epoch it was sent under, so an old one can't be replayed later. */
+    val to: String? = null,
+    val epoch: Int? = null,
+) : Body()
 
 /**
  * Asking someone in [circle] for their location now (#149). The feature has been removed: this app
@@ -220,10 +227,12 @@ object DirectMessages {
         val throwaway = KeyPair.generate()
         val conv = Nip44.conversationKey(throwaway.secret, recipientPubkey.hexToBytes())
         val content = Nip44.encrypt(Envelopes.seal(identity, body), conv)
-        val tags = listOf(listOf("p", inbox), listOf("expiration", (now + EXPIRY_SECONDS).toString()))
-        // Blur the timestamp slightly so relays can't line it up exactly with other activity.
+        // Blur the timestamp slightly so relays can't line it up exactly with other activity. The
+        // expiration is counted from the blurred time, so it can't be used to undo the blur.
         val jitter = (PlatformCrypto.randomBytes(2).let { ((it[0].toInt() and 0xff) shl 8) or (it[1].toInt() and 0xff) } % 900)
-        return Event.create(throwaway, Kinds.SEALED_DIRECT, tags, content, now - jitter)
+        val createdAt = now - jitter
+        val tags = listOf(listOf("p", inbox), listOf("expiration", (createdAt + EXPIRY_SECONDS).toString()))
+        return Event.create(throwaway, Kinds.SEALED_DIRECT, tags, content, createdAt)
     }
 
     /** Opens a sealed message addressed to [identity]. The caller decides which inbox tags it listens on. */
