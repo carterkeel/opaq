@@ -40,6 +40,20 @@ class NightMapTest {
     }
 
     @Test
+    fun groundStaysInTheAppsCoolSlate() {
+        // Sand and residential beige turned a muddy brown at night; parks keep only a faint green.
+        for (light in listOf("hsl(43,100%,84%)", "hsla(35,57%,88%,0.49)", "#f8f4f0")) {
+            val ground = color(NightMap.recolor("landuse", "landuse", "fill", "fill-color", JsonPrimitive(light))).toHsl()
+            assertTrue(ground.h in 205.0..235.0 && ground.s < 0.25, "$light $ground")
+        }
+        val park = color(NightMap.recolor("park", "park", "fill", "fill-color", JsonPrimitive("#d8e8c8"))).toHsl()
+        assertTrue(park.h in 140.0..190.0 && park.s < 0.2, "park $park")
+        // The shaded relief at low zoom goes grey, not brown.
+        val relief = NightMap.otherNightPaint("natural_earth", "raster", patterned = false)
+        assertEquals(-1.0, relief.getValue("raster-saturation").first.jsonPrimitive.content.toDouble())
+    }
+
+    @Test
     fun roadsStandOutFromTheLand() {
         val land = NightMap.LAND.l
         for (id in listOf("road_minor", "road_trunk_primary", "road_motorway", "bridge_street")) {

@@ -200,10 +200,13 @@ fun MapPane(
     // One picture per person: their photo or initial inside their status ring, dimmed when offline.
     val measurer = rememberTextMeasurer()
     val ringColors = Format.Ring.entries.associateWith { ringColor(it) }
+    // The white round people's faces, groups and pointers stood out too much on the dark map:
+    // there it's a light slate, clearly seen against the map without glaring.
+    val pinBackdrop by androidx.compose.animation.animateColorAsState(if (darkMap) PinBackdropNight else Color.White, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "pin backdrop")
     val faceIcons = remember(shown.map(::faceKey).toSet(), ringColors) {
         shown.distinctBy { it.id }.map { m ->
             val offline = m.kind == MapMarker.Kind.OFFLINE
-            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer)
+            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer) { pinBackdrop }
         }
     }
     val placesGeo = remember(places) { placesToGeoJson(places) }
@@ -240,9 +243,6 @@ fun MapPane(
     // where blue text on navy is hard to read.
     val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
     val placeHalo = mapColor(darkMap, Color.White, NightHalo)
-    // The white outline round people's pins and groups stood out too much on the dark map: there
-    // it's the app's dark navy (its raised surface colour), still apart from the map's slate.
-    val pinBackdrop by androidx.compose.animation.animateColorAsState(if (darkMap) PinBackdropNight else Color.White, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "pin backdrop")
     val placeHaloWidth by androidx.compose.animation.core.animateFloatAsState(if (darkMap) 2f else 1.5f, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "place outline")
     val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))

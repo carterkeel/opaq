@@ -31,8 +31,11 @@ internal const val MAP_FADE_MILLIS = 1500
 /** The dark map's land, for anything drawn in Compose that should match it. */
 internal val NightLand = Color(NightMap.Rgba.of(NightMap.LAND).argb())
 
-/** People's pins and groups on the dark map: the dark theme's raised surface (`surfaceVariant`), darker than the map. */
-internal val PinBackdropNight = Color(0xFF1E293B)
+/**
+ * The backdrop and edge of people's pins and groups on the dark map: a light slate (Tailwind's
+ * slate-500), clearly lighter than the land without the glare of white.
+ */
+internal val PinBackdropNight = Color(0xFF64748B)
 
 /** The dark map's label outline. */
 internal val NightHalo = Color(NightMap.Rgba.of(NightMap.HALO).argb())
