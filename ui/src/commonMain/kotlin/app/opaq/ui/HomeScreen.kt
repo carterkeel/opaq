@@ -228,6 +228,16 @@ fun HomeScreen(
         var focusSeq by remember { mutableIntStateOf(0) }
         // People in one spot, tapped on the map (#146), and where their faces are on the map.
         var together by remember { mutableStateOf<Pair<List<String>, DpRect>?>(null) }
+        // How far down the list of a tapped stack reaches, so the people sheet can make way for it.
+        val groupReach = remember { GroupReach() }
+        // How much the sheet makes way for it: eased in as it pops up, and the sheet glides back up
+        // to where it was once it closes, a little slower than the list shrinks away.
+        val groupRoom = remember { Animatable(0f) }
+        val groupOpen = together != null
+        LaunchedEffect(groupOpen) {
+            if (groupOpen) groupRoom.animateTo(1f, spring(stiffness = Spring.StiffnessMediumLow))
+            else groupRoom.animateTo(0f, tween(320, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+        }
         val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
         // Each circle's list starts at its top, rather than being lined up with the last one's rows.
         val peopleListState = remember(circle.id) { LazyListState() }
@@ -398,6 +408,7 @@ fun HomeScreen(
                 onProfile = { together = null; openProfile(it) },
                 personMenu = personMenu,
                 onDismiss = { together = null },
+                reach = groupReach,
             )
 
             // A soft fade behind the status bar keeps the clock, signal and battery readable over the map.
@@ -609,12 +620,20 @@ fun HomeScreen(
             // the menu would otherwise cover its top rows; closing, it rises back with the menu. Only
             // what's drawn moves: sheetY, the sheet's own place, stays put.
             val menuGap = with(density) { 12.dp.toPx() }
+            // The same goes for the list of a tapped stack of people (#146): only when it would cover the
+            // sheet, the sheet slides down to just below it as it pops up, and back up as it closes.
             val shownSheetY = {
                 val b = circleButton
                 val g = circleGrow.value.coerceIn(0f, 1f)
-                if (b == Rect.Zero || menuHeightPx <= 0 || g <= 0f) sheetY else {
+                val forMenu = if (b == Rect.Zero || menuHeightPx <= 0 || g <= 0f) sheetY else {
                     val menuBottom = b.top - mapOrigin.y + b.height + g * (menuHeightPx - b.height).coerceAtLeast(0f)
                     maxOf(sheetY, menuBottom + menuGap)
+                }
+                val r = groupReach
+                val rg = groupRoom.value.coerceIn(0f, 1f)
+                if (r.bottom <= 0f || rg <= 0f) forMenu else {
+                    val clear = maxOf(sheetY, r.bottom + menuGap)
+                    maxOf(forMenu, sheetY + (clear - sheetY) * rg)
                 }
             }
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
