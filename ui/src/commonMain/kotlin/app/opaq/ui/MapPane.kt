@@ -369,7 +369,6 @@ fun MapPane(
         )
         // MapLibre puts a point that's off screen at the screen's edge, so people far off to one side
         // were drawn stuck to it while panning. They're placed from the camera's own centre instead.
-        val flat = remember(mapState) { FlatProjection { mapState.screenLocationFromPosition(it) } }
         // Drawn over the map in one canvas that follows the camera every frame, rather than as map
         // symbols (which faded and swapped order while zooming) or one placed piece per group.
         PeopleLayer(
@@ -377,7 +376,7 @@ fun MapPane(
             painters = faceIcons.toMap(),
             keyOf = ::faceKey,
             camera = { mapState.cameraPosition },
-            project = { m -> flat.at(mapState.cameraPosition, m) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
+            project = { m -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
             hits = hits,
             modifier = Modifier.fillMaxSize(),
         )
@@ -800,23 +799,21 @@ private fun historyStops(segments: List<HistorySegment>): String = buildJsonObje
 }.toString()
 
 /**
- * Puts people on a flat map by their distance from the camera's centre, which is always on screen,
- * so someone off screen is placed where they really are rather than at the screen's edge, on the
- * copy of the world nearest the centre ([Grouping.offsetFrom]). The centre is asked of the map once
- * per camera position. A tilted or turned map ([at] gives null) is left to the map's own projection.
+ * Puts people on a flat map by their distance from the camera's centre, so someone off screen is
+ * placed where they really are rather than at the screen's edge, on the copy of the world nearest
+ * the centre ([Grouping.offsetFrom]). The centre is the middle of the map's [width] by [height],
+ * moved by the camera's padding, worked out rather than asked of the map, which can answer from a
+ * frame before or after this camera position and so make everyone shake a little. A tilted or
+ * turned map ([at] gives null) is left to the map's own projection.
  */
-internal class FlatProjection(private val screenOf: (Position) -> DpOffset?) {
-    private var camera: CameraPosition? = null
-    private var centre: DpOffset? = null
-
-    fun at(cam: CameraPosition, m: MapMarker): DpOffset? {
+internal object FlatProjection {
+    fun at(cam: CameraPosition, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, m: MapMarker): DpOffset? {
         if (cam.pitch != 0.0 || cam.bearing != 0.0) return null
-        if (cam != camera) {
-            camera = cam
-            centre = runCatching { screenOf(cam.center) }.getOrNull()
-        }
-        val c = centre ?: return null
+        val p = cam.padding
+        val ltr = androidx.compose.ui.unit.LayoutDirection.Ltr
+        val cx = (width + p.calculateLeftPadding(ltr) - p.calculateRightPadding(ltr)) / 2
+        val cy = (height + p.calculateTopPadding() - p.calculateBottomPadding()) / 2
         val (dx, dy) = app.opaq.core.Grouping.offsetFrom(cam.center.latitude, cam.center.longitude, m.lat, m.lon, cam.zoom)
-        return DpOffset(c.x + dx.dp, c.y + dy.dp)
+        return DpOffset(cx + dx.dp, cy + dy.dp)
     }
 }
