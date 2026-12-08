@@ -12,33 +12,34 @@ import kotlin.math.roundToInt
  * matches the app's dark screens (Ink, `#0F172A`), so the map can fade between the two without
  * reloading. Display only.
  *
- * Each colour in a layer's paint is replaced by its night colour: land a deep navy, water darker
- * still, roads lighter than the land around them (motorways a muted amber), parks and the like
- * keeping a hint of their hue, labels light on dark halos. Colours inside zoom expressions are
+ * Each colour in a layer's paint is replaced by its night colour: land a slate in the app's own
+ * hue, water a deeper navy, roads lighter than the land around them (motorways lightest), parks a
+ * faint green, labels light on dark halos. Colours inside zoom expressions are
  * replaced one by one, so the shape of the expression is kept.
  */
 object NightMap {
     /** The night colours, as hue (degrees), saturation and lightness (0–1). */
-    // A greyer, lighter slate than the app's own navy (Ink #0F172A up to #1E293B), so the buttons,
-    // circle picker and people sheet stand out against the map rather than blending into it.
-    val LAND = Hsl(220.0, 0.14, 0.26)
-    val WATER = Hsl(210.0, 0.32, 0.18)
-    val BUILDING = Hsl(220.0, 0.12, 0.31)
-    private val BUILDING_EDGE = Hsl(220.0, 0.12, 0.36)
-    private val MINOR_ROAD = Hsl(220.0, 0.12, 0.38)
-    private val PATH = Hsl(220.0, 0.10, 0.35)
-    private val MAJOR_ROAD = Hsl(220.0, 0.12, 0.47)
-    private val MOTORWAY = Hsl(34.0, 0.42, 0.50)
-    private val CASING = Hsl(220.0, 0.16, 0.21)
-    private val RAIL = Hsl(220.0, 0.08, 0.42)
-    private val BOUNDARY = Hsl(220.0, 0.12, 0.58)
-    private val AEROWAY = Hsl(220.0, 0.13, 0.31)
+    // The app's own slate family (Ink #0F172A, #1E293B), lighter than its surfaces so the buttons,
+    // circle picker and people sheet stand out against the map, and in the same cool hue so the two
+    // look like one design. Nothing warm: beige and brown ground turned muddy in the dark.
+    val LAND = Hsl(217.0, 0.22, 0.26)
+    val WATER = Hsl(222.0, 0.36, 0.19)
+    val BUILDING = Hsl(217.0, 0.18, 0.31)
+    private val BUILDING_EDGE = Hsl(217.0, 0.18, 0.36)
+    private val MINOR_ROAD = Hsl(217.0, 0.16, 0.38)
+    private val PATH = Hsl(217.0, 0.14, 0.35)
+    private val MAJOR_ROAD = Hsl(217.0, 0.16, 0.46)
+    private val MOTORWAY = Hsl(219.0, 0.34, 0.53)
+    private val CASING = Hsl(220.0, 0.25, 0.20)
+    private val RAIL = Hsl(217.0, 0.10, 0.42)
+    private val BOUNDARY = Hsl(217.0, 0.16, 0.58)
+    private val AEROWAY = Hsl(217.0, 0.18, 0.31)
 
     /** Labels' outline at night: darker than the land, so light text stands out on anything. */
-    val HALO = Hsl(220.0, 0.25, 0.12)
+    val HALO = Hsl(222.0, 0.35, 0.12)
 
     /** Ice (Antarctica) and the Arctic Ocean, for filling past the world's edges. */
-    val ICE = Hsl(200.0, 0.14, 0.32)
+    val ICE = Hsl(215.0, 0.18, 0.32)
 
     /** Paint properties that hold colours, by layer type. */
     fun colorProperties(type: String): List<String> = when (type) {
@@ -58,7 +59,7 @@ object NightMap {
      */
     fun otherNightPaint(layerId: String, type: String, patterned: Boolean): Map<String, Pair<JsonElement, JsonElement>> = when {
         isShield(layerId) -> emptyMap()
-        type == "raster" -> mapOf("raster-brightness-max" to (JsonPrimitive(0.28) to JsonPrimitive(1.0)), "raster-saturation" to (JsonPrimitive(-0.6) to JsonPrimitive(0.0)))
+        type == "raster" -> mapOf("raster-brightness-max" to (JsonPrimitive(0.22) to JsonPrimitive(1.0)), "raster-saturation" to (JsonPrimitive(-1.0) to JsonPrimitive(0.0)))
         type == "fill" && patterned -> mapOf("fill-opacity" to (JsonPrimitive(0.18) to JsonPrimitive(1.0)))
         // Every label gets a solid dark outline at night, street names too (Liberty draws those
         // without one), so light text stays readable over roads and parks.
@@ -116,11 +117,16 @@ object NightMap {
         }
     }
 
-    /** Parks, woods, sand, school grounds and so on: a touch lighter than the land, keeping a hint of their hue. */
+    /**
+     * Parks, woods, sand, school grounds and so on: a touch lighter than the land, in its slate.
+     * Green ground (parks, woods, grass) keeps a faint cool green; warm hues (sand, residential
+     * beige) don't, since they looked brown at night.
+     */
     private fun nightGround(c: Rgba): Rgba {
         val h = c.toHsl()
-        val tinted = h.s >= 0.12
-        return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.3 else LAND.s * 0.7, 0.29 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
+        val green = h.s >= 0.12 && h.h in 70.0..170.0
+        val l = 0.29 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1
+        return c.withHsl(if (green) Hsl(165.0, 0.14, l) else Hsl(LAND.h, LAND.s * 0.8, l))
     }
 
     /**
