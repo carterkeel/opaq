@@ -8,12 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,8 +61,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,23 +75,28 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 
-/** What every alert area screen says about where alerts are worked out (#151). */
-private const val PLACES_PRIVATE = "Only you can see your places. Alerts are worked out on this phone from updates it already gets, and aren't sent to anyone."
-
-/** Settings → Place alerts: the alert areas on this phone (#151). */
+/** Settings → Place alerts: the alert areas on this phone (#151). What they do and how they stay private is behind the info button by the title. */
 @Composable
 fun PlacesScreen(state: AppState, onBack: () -> Unit, onOpen: (placeId: String?) -> Unit) {
-    ScreenScaffold("Place alerts", onBack) {
-        Caption("Get a notification when someone in your circles arrives at or leaves a place, like home or school.", Gutter.padding(bottom = 8.dp))
+    var info by remember { mutableStateOf(false) }
+    ScreenScaffold("Place alerts", onBack, onInfo = { info = true }) {
         state.places.forEach { p ->
             SettingsRow(p.name, placeSummary(state, p), AppIcons.Radius, onClick = { onOpen(p.id) })
         }
         if (state.places.size < PlaceAlerts.MAX_PLACES) {
             SettingsRow("Add a place", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = { onOpen(null) })
         }
-        Caption(
-            "$PLACES_PRIVATE They arrive while Opaq is running and connected, usually within a minute.",
-            Gutter.padding(top = 16.dp),
+    }
+    if (info) {
+        InfoSheet(
+            title = "Place alerts",
+            text = "Get a notification when someone in your circles arrives at or leaves a place, like home or school.",
+            points = listOf(
+                "Only you can see your places.",
+                "Alerts are worked out on this phone from updates it already gets, and aren't sent to anyone.",
+                "They arrive while Opaq is running and connected, usually within a minute.",
+            ),
+            onDismiss = { info = false },
         )
     }
 }
@@ -180,36 +184,23 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             }
         }
         val canStart = starts.any { !it.approximate }
-        // While the keyboard is open (typing the name), the map, the hint and the people slide up
-        // under the top bar, so the name field and the button stay in sight above the keyboard:
-        // with them in place, the keyboard left the settings no room at all. They stay on the
-        // screen while hidden, so the map doesn't reload or lose its place.
+        // While the keyboard is open (typing the name), the map slides up under the top bar, so the
+        // name field and the button stay in sight above the keyboard. It stays on the screen while
+        // hidden, so the map doesn't reload or lose its place.
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val shown by animateFloatAsState(if (keyboardOpen) 0f else 1f, tween(250), label = "map shown")
-        Column(Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
-        // A little shorter with the row of people under it, to leave room for the settings.
-        Box(Modifier.fillMaxWidth().height(if (canStart) 230.dp else 260.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp))) {
+        Box(
+            Modifier.fillMaxWidth().foldUp { shown }.then(if (keyboardOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                .height(300.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)),
+        ) {
             PlacePickerMap(
                 at.first, at.second, radius, state.darkMap,
                 onPick = { lat, lon -> at = lat to lon; picked = null },
                 modifier = Modifier.fillMaxSize(),
                 jump = jump,
             )
-        }
-        // The hint and the people stay put under the map. What scrolls up behind them fades into
-        // the background just below, rather than running into the text.
-        val now = rememberNow()
-        val on = starts.firstOrNull { it.info.pubkey == picked }?.loc
-        val hint = when {
-            on != null && picked == me -> if (now - on.time < 60) "Where you are now. Tap the map to move it." else "Where you were ${Format.ago(now - on.time)}. Tap the map to move it."
-            on != null -> starts.first { it.info.pubkey == picked }.info.name.let { n ->
-                if (now - on.time < 60) "Where $n is now. Tap the map to move it." else "Where $n was ${Format.ago(now - on.time)}. Tap the map to move it."
-            }
-            canStart -> "Tap someone to go to them, or tap a spot on the map."
-            else -> "Move the map and tap where the place should be."
-        }
-        Caption(hint, Gutter.padding(top = 8.dp, bottom = 4.dp))
-        if (canStart) PlaceStartRow(starts, me, picked, onPick = { pick(it) }, onAll = { showAll = true })
+            // Tapping the map sets the place; this puts it where someone in your circles is.
+            if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(12.dp)) { showAll = true }
         }
         val scroll = rememberScrollState()
         val ground = MaterialTheme.colorScheme.background
@@ -235,29 +226,46 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 placeholder = { Text("Home") },
                 singleLine = true,
                 // Done closes the keyboard, bringing the map back. Clearing focus as well stops iOS
-                // offering "Select All" over the people once the keyboard has gone.
+                // offering "Select All" once the keyboard has gone.
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Gutter.fillMaxWidth(),
             )
-            Spacer(Modifier.height(8.dp))
-            Text("Radius: ${Format.radius(radius)}", style = MaterialTheme.typography.bodyLarge, modifier = Gutter)
+            Spacer(Modifier.height(12.dp))
+            Row(Gutter.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Radius", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(Format.radius(radius), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Slider(value = sliderOf(radius), onValueChange = { radius = radiusOf(it) }, modifier = Gutter.fillMaxWidth())
 
-            SectionHeader("Watch")
-            ChoiceRow("Everyone in all your circles", icon = AppIcons.People, selected = circleId == null, onClick = { circleId = null })
-            state.circles.forEach { c ->
-                ChoiceRow("Only ${c.name}", icon = AppIcons.Circles, selected = circleId == c.id, onClick = { circleId = c.id })
+            // With one circle, "all your circles" and that circle are the same people, so there's
+            // nothing to pick.
+            if (state.circles.size > 1) {
+                SectionHeader("Watch")
+                ChoiceRow("Everyone in all your circles", icon = AppIcons.People, selected = circleId == null, onClick = { circleId = null })
+                state.circles.forEach { c ->
+                    ChoiceRow("Only ${c.name}", icon = AppIcons.Circles, selected = circleId == c.id, onClick = { circleId = c.id })
+                }
             }
 
-            SectionHeader("Tell me when someone")
-            SwitchRow("Arrives", null, onArrive, AppIcons.Arrive) { onArrive = it }
-            SwitchRow("Leaves", null, onLeave, AppIcons.Depart) { onLeave = it }
-            if (existing != null) SwitchRow("Alerts for this place", if (enabled) "On" else "Off, and hidden from the map", enabled) { enabled = it }
-
-            Spacer(Modifier.height(16.dp))
-            Caption(PLACES_PRIVATE, Gutter.padding(top = 8.dp))
+            SectionHeader("Alert me when someone")
+            val choice = when {
+                !enabled -> AlertWhen.OFF
+                onArrive && onLeave -> AlertWhen.BOTH
+                onLeave -> AlertWhen.LEAVES
+                else -> AlertWhen.ARRIVES
+            }
+            // Off (kept, but no alerts and hidden from the map) only for a place that's already saved.
+            val options = if (existing != null) AlertWhen.entries else AlertWhen.entries - AlertWhen.OFF
+            AlertWhenPicker(choice, options) { pick ->
+                when (pick) {
+                    AlertWhen.ARRIVES -> { onArrive = true; onLeave = false; enabled = true }
+                    AlertWhen.LEAVES -> { onArrive = false; onLeave = true; enabled = true }
+                    AlertWhen.BOTH -> { onArrive = true; onLeave = true; enabled = true }
+                    AlertWhen.OFF -> enabled = false
+                }
+            }
         }
         Box(
             Modifier.fillMaxWidth().height(20.dp)
@@ -354,102 +362,44 @@ private fun placeStarts(state: AppState, me: String): List<PlaceStart> {
 private fun placeName(s: PlaceStart, me: String): String? =
     if (s.info.pubkey == me) null else "${s.info.name}'s".take(40)
 
-/**
- * What the row under the map calls each person: "You", otherwise their first name, or their whole
- * name where two people share a first name.
- */
-private fun shortNames(starts: List<PlaceStart>, me: String): Map<String, String> {
-    val first = starts.associate { s -> s.info.pubkey to s.info.name.trim().substringBefore(' ').ifBlank { s.info.name } }
-    val shared = first.filterKeys { it != me }.values.groupingBy { it.lowercase() }.eachCount()
-    return starts.associate { s ->
-        val key = s.info.pubkey
-        key to when {
-            key == me -> "You"
-            (shared[first.getValue(key).lowercase()] ?: 0) > 1 -> s.info.name
-            else -> first.getValue(key)
-        }
-    }
-}
+/** When a place alerts: the one choice on the place screen, in place of separate switches. */
+private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Leaves"), BOTH("Both"), OFF("Off") }
 
-/**
- * A row of faces under the place map: tapping one moves the place to where they are. It shows as
- * many people as fit without scrolling; when there are more, the last place says "+N" and opens
- * everyone in a list ([onAll]). Whoever was picked from that list takes a place in the row.
- */
+/** A row of pill segments, one picked: when a place alerts. */
 @Composable
-private fun PlaceStartRow(starts: List<PlaceStart>, me: String, picked: String?, onPick: (PlaceStart) -> Unit, onAll: () -> Unit) {
-    val names = remember(starts) { shortNames(starts, me) }
-    val now = rememberNow()
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        val slots = (maxWidth / 68.dp).toInt().coerceAtLeast(2)
-        val slot = maxWidth / slots
-        val shown = if (starts.size <= slots) starts else {
-            val first = starts.take(slots - 1)
-            val chosen = starts.firstOrNull { it.info.pubkey == picked }
-            if (chosen == null || chosen in first) first else first.take(slots - 2) + chosen
-        }
-        Row {
-            shown.forEach { s ->
-                PlaceFace(s, s.ring(now), names.getValue(s.info.pubkey), s.info.pubkey == me, s.info.pubkey == picked, Modifier.width(slot)) { onPick(s) }
-            }
-            if (shown.size < starts.size) MoreFace(starts.size - shown.size, Modifier.width(slot), onAll)
-        }
-    }
-}
-
-/** One person in the row under the place map: their face in its ring, and a short name. */
-@Composable
-private fun PlaceFace(s: PlaceStart, ring: Format.Ring, label: String, isMe: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val tint by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-        label = "place start",
-    )
-    val who = if (isMe) "you" else s.info.name
-    Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(tint)
-            .selectable(selected = selected, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {
-                contentDescription = if (s.approximate) "${s.info.name}, approximate location only" else "Put the place where $who ${if (isMe) "are" else "is"}"
-            }
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
+    Row(
+        Gutter.padding(top = 4.dp).fillMaxWidth().height(48.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
     ) {
-        Avatar(s.info, size = FACE_SIZE, dimmed = s.approximate, showVerified = false, ring = ring)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-    }
-}
-
-/** The last place in the row when not everyone fits: how many more, opening the whole list. */
-@Composable
-private fun MoreFace(more: Int, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Show everyone, $more more" }
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // The same size as a face inside its ring, so the row lines up.
-        Box(Modifier.size(FACE_SIZE), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(FACE_SIZE - 10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Text("+$more", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        options.forEach { option ->
+            val on = option == selected
+            val fill by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, choiceSpring(), label = "alert when")
+            val text by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, choiceSpring(), label = "alert when text")
+            Box(
+                Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fill)
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(option) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(option.label, style = MaterialTheme.typography.labelLarge, color = text, maxLines = 1)
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("See all", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
     }
 }
 
-/** A face in the row under the place map, ring included. */
-private val FACE_SIZE = 50.dp
+/** A small pill on the place map that opens everyone, to put the place where one of them is. */
+@Composable
+private fun MoveToSomeone(modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.shadow(4.dp, CircleShape).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.People, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Move to someone", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
 
 /**
  * Everyone a place can be put on, when there are more than fit in the row: each with their ring
