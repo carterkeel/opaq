@@ -1,5 +1,18 @@
 package app.opaq.ui
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.animation.slideOutHorizontally
@@ -197,6 +210,17 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         }
     }
 
+    // The Location step's map can grow to full screen, like the history map.
+    var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var mapSlot by remember { mutableStateOf<Rect?>(null) }
+    var fullMap by remember { mutableStateOf(false) }
+    val canStartAny = starts.any { !it.approximate }
+    val grow by animateFloatAsState(
+        if (fullMap && mapSlot != null) 1f else 0f,
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "full screen",
+    )
+
     // The steps, in order. With one circle there's nothing to pick, so that step is left out.
     val steps = remember(state.circles.size) {
         PlaceStep.entries.filter { it != PlaceStep.CIRCLE || state.circles.size > 1 }
@@ -220,11 +244,13 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     }
     // Back (the arrow or the phone's own) goes a step back first, then leaves.
     PlatformBackHandler(enabled = stepIndex > 0 && !saving) { back() }
+    PlatformBackHandler(enabled = fullMap) { fullMap = false }
     fun save() {
         saving = true
         actions.savePlace(current, done = onBack, failed = { saving = false })
     }
 
+    Box(Modifier.fillMaxSize().onGloballyPositioned { root = it }) {
     Column(Modifier.fillMaxSize()) {
         TopBar(if (existing == null) "New place" else "Edit place", { back() }) {
             if (existing != null) {
@@ -265,17 +291,15 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 }
                 PlaceStep.LOCATION -> Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
                     StepTitle("Where is it?")
-                    Caption("Tap the map to put the place there.", Gutter.padding(bottom = 12.dp))
-                    val canStart = starts.any { !it.approximate }
-                    Box(Modifier.fillMaxWidth().weight(1f).then(Gutter).clip(RoundedCornerShape(MAP_CORNER))) {
-                        PlacePickerMap(
-                            at.first, at.second, radius, state.darkMap,
-                            onPick = { lat, lon -> at = lat to lon; picked = null },
-                            modifier = Modifier.fillMaxSize(),
-                            jump = jump,
-                        )
-                        if (canStart) MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET)) { showAll = true }
-                    }
+                    // A square place for the map, which is drawn over it from the screen's root so
+                    // it can grow to full screen and back without reloading. Square, unless the
+                    // screen is too short for that.
+                    Box(
+                        Modifier.weight(1f, fill = false).then(Gutter).fillMaxWidth().aspectRatio(1f)
+                            .clip(RoundedCornerShape(MAP_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .onGloballyPositioned { here -> root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) } },
+                    )
+                    DisposableEffect(Unit) { onDispose { mapSlot = null } }
                     Spacer(Modifier.height(8.dp))
                     CenteredHeading("Radius · ${Format.radius(radius)}")
                     RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
@@ -305,16 +329,6 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                             AlertWhen.OFF -> enabled = false
                         }
                     }
-                    Caption(
-                        when (choice) {
-                            AlertWhen.ARRIVES -> "You'll be told when someone gets to ${name.ifBlank { "this place" }}."
-                            AlertWhen.LEAVES -> "You'll be told when someone leaves ${name.ifBlank { "this place" }}."
-                            AlertWhen.BOTH -> "You'll be told when someone gets to or leaves ${name.ifBlank { "this place" }}."
-                            AlertWhen.OFF -> "No alerts, and it's hidden from the map. It stays saved."
-                        },
-                        Gutter.padding(top = 12.dp),
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }
@@ -327,6 +341,71 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 modifier = Modifier.weight(1f),
                 enabled = !saving && stepDone && (!last || (name.isNotBlank() && (onArrive || onLeave))),
             )
+        }
+    }
+
+        // The map, over its square on the Location step or, as it grows, the whole screen (like
+        // the history map). It follows its square as the steps slide.
+        val from = mapSlot
+        val whole = root
+        if (from != null && whole != null) {
+            val w = lerp(from.width, whole.size.width.toFloat(), grow)
+            val h = lerp(from.height, whole.size.height.toFloat(), grow)
+            val x = lerp(from.left, 0f, grow)
+            val y = lerp(from.top, 0f, grow)
+            val canStart = starts.any { !it.approximate }
+            Box(
+                Modifier
+                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                    .layout { measurable, _ ->
+                        val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)))
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    }
+                    .clip(RoundedCornerShape(MAP_CORNER * (1f - grow)))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                PlacePickerMap(
+                    at.first, at.second, radius, state.darkMap,
+                    onPick = { lat, lon -> at = lat to lon; picked = null },
+                    modifier = Modifier.fillMaxSize(),
+                    jump = jump,
+                )
+                if (canStart && grow < 0.99f) {
+                    MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET).graphicsLayer { alpha = 1f - grow }) { showAll = true }
+                }
+                MapRoundButton(
+                    if (fullMap) AppIcons.FullscreenExit else AppIcons.Fullscreen,
+                    if (fullMap) "Exit full screen" else "Full screen",
+                    Modifier.align(if (fullMap) Alignment.TopEnd else Alignment.BottomEnd).padding(MAP_PILL_INSET),
+                ) { fullMap = !fullMap }
+            }
+        }
+        // Full screen: the way back, and the radius on a card at the bottom, fading in as the map grows.
+        if (grow > 0.01f) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp).graphicsLayer { alpha = grow },
+            ) {
+                IconButton(onClick = { fullMap = false }) { Icon(AppIcons.ArrowBack, contentDescription = "Exit full screen") }
+            }
+            Surface(
+                shape = RoundedCornerShape(MAP_CORNER),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                shadowElevation = 3.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp).graphicsLayer { alpha = grow },
+            ) {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    if (canStartAny) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center) {
+                            MoveToSomeone(Modifier.padding(top = 8.dp)) { showAll = true }
+                        }
+                    }
+                    CenteredHeading("Radius · ${Format.radius(radius)}")
+                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                }
+            }
         }
     }
 
@@ -482,29 +561,53 @@ private fun StepTitle(text: String) {
 /** When a place alerts: the one choice on the place screen, in place of separate switches. */
 private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Leaves"), BOTH("Both"), OFF("Off") }
 
-/** A row of pill segments, one picked: when a place alerts. */
+/**
+ * A row of pill segments, one picked: when a place alerts. The highlight is one pill that slides
+ * from the old choice to the new one, rather than fading between them.
+ */
 @Composable
 private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
-    Row(
-        // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
-        // gutter as the text above, so Arrives lines up on the left and Off on the right.
+    // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
+    // gutter as the text above, so the first choice lines up on the left and the last on the right.
+    BoxWithConstraints(
         Gutter.padding(top = 4.dp).fillMaxWidth().height(48.dp).clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        options.forEach { option ->
-            val on = option == selected
-            val fill by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, choiceSpring(), label = "alert when")
-            val text by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, choiceSpring(), label = "alert when text")
-            Box(
-                Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fill)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(option) }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(option.label, style = MaterialTheme.typography.labelLarge, color = text, maxLines = 1)
+        val segment = maxWidth / options.size
+        val index = options.indexOf(selected).coerceAtLeast(0)
+        val x by animateDpAsState(segment * index, choiceSpring(), label = "alert when")
+        Box(Modifier.offset(x = x).width(segment).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        Row(Modifier.fillMaxSize()) {
+            options.forEach { option ->
+                val on = option == selected
+                val text by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, choiceSpring(), label = "alert when text")
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                        .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(option) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(option.label, style = MaterialTheme.typography.labelLarge, color = text, maxLines = 1)
+                }
             }
         }
     }
 }
+
+/** A round button over the place map, in the app's surface colour like the history map's. */
+@Composable
+private fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        shadowElevation = 2.dp,
+        modifier = modifier.size(40.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, modifier = Modifier.size(20.dp)) }
+    }
+}
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /** The place map's corner radius, and how far in from its corner the "Move to someone" button sits. */
 private val MAP_CORNER = 20.dp
