@@ -448,6 +448,12 @@ class CreateCircleTest {
         Thread.sleep(2_000) // let the map load
         shot("place-new")
         waitFor("Next").click()
+        // With two or more circles (this test has made several by now) a step asks which one the
+        // place is for; the default, every circle, is fine.
+        find(By.text("Who should it watch?"), 5_000)?.let {
+            shot("place-circles")
+            waitFor("Next").click()
+        }
         waitFor("Alert me when someone")
         waitFor("Add place").click() // the last step saves
         waitFor("Add a place")
