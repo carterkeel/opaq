@@ -1,6 +1,14 @@
 package app.opaq.ui
 
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -490,29 +498,65 @@ private fun CenteredHeading(text: String) {
     )
 }
 
-/** The round thumb on the radius slider. */
-private val THUMB_SIZE = 22.dp
+/** The radius slider's handle: a tall rounded bar, as in Material You's sliders. */
+private val HANDLE_WIDTH = 4.dp
+private val HANDLE_PRESSED_WIDTH = 2.dp
+private val HANDLE_HEIGHT = 44.dp
+/** The track: thick, with fully rounded outer ends and tighter corners next to the handle. */
+private val TRACK_HEIGHT = 16.dp
+private val TRACK_INNER_CORNER = 2.dp
+/** The gap left either side of the handle. */
+private val HANDLE_GAP = 6.dp
+private val STOP_DOT = 4.dp
 
 /**
- * The radius slider: a round thumb on a rounded track. The slider is widened by half a thumb on
- * each side, so the track itself lines up with the 24 dp gutter and the thumb's centre reaches its
- * ends. The phone's edge back gesture is kept off it, so drags near either end aren't taken as Back.
+ * The radius slider, drawn like Material You's: a thick rounded track, filled in the accent up to
+ * the handle and a quieter tone after it, split by a gap round a tall bar handle that narrows while
+ * it's held, and a small dot marking the end. The slider is widened by half a handle each side, so the track lines up with the 24 dp gutter. The phone's
+ * edge back gesture is kept off it, so drags near either end aren't taken as Back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RadiusSlider(value: Float, onChange: (Float) -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    val rest = MaterialTheme.colorScheme.surfaceVariant
+    val rest = MaterialTheme.colorScheme.secondaryContainer
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val dragged by interaction.collectIsDraggedAsState()
+    val handle by animateDpAsState(if (pressed || dragged) HANDLE_PRESSED_WIDTH else HANDLE_WIDTH, choiceSpring(), label = "handle")
     Slider(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.padding(horizontal = 24.dp - THUMB_SIZE / 2).fillMaxWidth().keepClearOfBackGesture(),
+        interactionSource = interaction,
+        modifier = Modifier.padding(horizontal = 24.dp - HANDLE_WIDTH / 2).fillMaxWidth().keepClearOfBackGesture(),
         thumb = {
-            Box(Modifier.size(THUMB_SIZE).shadow(2.dp, CircleShape).background(accent, CircleShape))
+            Box(Modifier.size(HANDLE_WIDTH, HANDLE_HEIGHT), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(handle).fillMaxHeight().background(accent, CircleShape))
+            }
         },
         track = { state ->
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(rest)) {
-                Box(Modifier.fillMaxWidth(state.value.coerceIn(0f, 1f)).fillMaxHeight().background(accent))
+            Canvas(Modifier.fillMaxWidth().height(TRACK_HEIGHT)) {
+                // The slider lays the track out between the handle's centre at either end.
+                val range = state.valueRange
+                val fraction = ((state.value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+                val gap = HANDLE_GAP.toPx() + (HANDLE_WIDTH - handle).toPx() / 2
+                val centre = fraction * size.width
+                val outer = CornerRadius(size.height / 2)
+                val inner = CornerRadius(TRACK_INNER_CORNER.toPx())
+                val activeEnd = centre - handle.toPx() / 2 - gap
+                if (activeEnd > 0f) {
+                    drawPath(Path().apply {
+                        addRoundRect(RoundRect(0f, 0f, activeEnd, size.height, outer, inner, inner, outer))
+                    }, accent)
+                }
+                val restStart = centre + handle.toPx() / 2 + gap
+                if (restStart < size.width) {
+                    drawPath(Path().apply {
+                        addRoundRect(RoundRect(restStart, 0f, size.width, size.height, inner, outer, outer, inner))
+                    }, rest)
+                    val dot = size.width - size.height / 2
+                    if (dot - restStart > STOP_DOT.toPx()) drawCircle(accent, STOP_DOT.toPx() / 2, Offset(dot, size.height / 2))
+                }
             }
         },
     )
