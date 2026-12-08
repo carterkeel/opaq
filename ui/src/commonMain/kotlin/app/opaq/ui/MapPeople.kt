@@ -528,19 +528,24 @@ internal class FaceHits {
     sealed class Hit {
         class Person(val id: String) : Hit()
 
-        /** A group's backdrop or pointer, with the area its faces cover. */
+        /** A group (a face in it, its backdrop or pointer), with the area its faces cover. */
         class Group(val ids: List<String>, val faces: DpRect) : Hit()
     }
 
     var faces: List<Face> = emptyList()
     var necks: List<Neck> = emptyList()
 
-    /** What's under [at] (screen dp): the front face there, else a group's backdrop or pointer. */
+    /**
+     * What's under [at] (screen dp): someone on their own, or a group (any of its faces, its
+     * backdrop or its pointer), which opens the list of who's there.
+     */
     fun at(at: DpOffset): Hit? {
         val x = at.x.value; val y = at.y.value
         val list = faces
-        list.asReversed().firstOrNull { hypot(it.x - x, it.y - y) <= it.radius + TOUCH_SLOP }?.let { return Hit.Person(it.id) }
-        val ids = list.asReversed().firstOrNull { f -> f.group != null && hypot(f.x - x, f.y - y) <= f.backdrop + TOUCH_SLOP }?.group
+        val front = list.asReversed().firstOrNull { hypot(it.x - x, it.y - y) <= it.radius + TOUCH_SLOP }
+        if (front != null && front.group == null) return Hit.Person(front.id)
+        val ids = front?.group
+            ?: list.asReversed().firstOrNull { f -> f.group != null && hypot(f.x - x, f.y - y) <= f.backdrop + TOUCH_SLOP }?.group
             ?: necks.lastOrNull { n -> x >= n.left - TOUCH_SLOP && x <= n.right + TOUCH_SLOP && y >= n.top - TOUCH_SLOP && y <= n.bottom + TOUCH_SLOP }?.ids
             ?: return null
         val members = list.filter { it.group == ids }.ifEmpty { return null }
