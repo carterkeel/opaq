@@ -1065,12 +1065,15 @@ private fun mapModeLabel(mode: String) = when (mode) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MapModeSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Map", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption("Dark after sunset turns the map dark when the sun sets where you are, and light again at sunrise. It's worked out on this phone; nothing is looked up online.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
             listOf(MAP_AUTO, MAP_LIGHT, MAP_DARK).forEach { mode ->
-                SettingsRow(mapModeLabel(mode), onClick = { onPick(mode) }) {
+                SettingsRow(mapModeLabel(mode), onClick = { pick(mode) }) {
                     if (mode == current) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 }
             }
@@ -1082,14 +1085,17 @@ private fun MapModeSheet(current: String, onPick: (String) -> Unit, onDismiss: (
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Theme", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption("System default follows your phone's light or dark setting. Midnight is dark with a black background.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
             val modes = listOf(THEME_SYSTEM, THEME_LIGHT, THEME_DARK, THEME_MIDNIGHT)
             val selected = if (current in modes) current else THEME_SYSTEM
             modes.forEach { mode ->
-                SettingsRow(themeLabel(mode), onClick = { onPick(mode) }) {
+                SettingsRow(themeLabel(mode), onClick = { pick(mode) }) {
                     if (mode == selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 }
             }
@@ -1122,13 +1128,16 @@ fun AppIconPreview(choice: AppIconChoice, size: Dp) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppIconSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("App icon", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption("The icon on your home screen. It can take a moment to change.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
             AppIconChoice.entries.forEach { choice ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { onPick(choice.id) }.padding(horizontal = 24.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().clickable { pick(choice.id) }.padding(horizontal = 24.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AppIconPreview(choice, 48.dp)
