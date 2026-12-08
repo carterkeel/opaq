@@ -239,6 +239,31 @@ class PostQuantumTest {
     }
 
     @Test
+    fun someoneLetInByAnotherMemberEndsUpOnTheHybridSeal() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben"); val d = Phone("Dee")
+        val id = circleWith(a, b)
+        // Ben invites and approves Dee; Ana only hears about her from the roster.
+        val link = b.engine.createInvite(id)
+        d.engine.acceptInvite(InviteLinks.decode(link)!!, scannedInPerson = true)
+        sync(a, b, d)
+        b.engine.approve(b.engine.state.value.joinRequests.single { it.pubkey == d.me }.id)
+        sync(a, b, d)
+        d.engine.confirmCircle(id)
+        sync(a, b, d)
+        assertEquals(3, a.circle(id).members.size)
+        // Once Ana has Dee's key (from her profile), every key she sends is hybrid, and a rotation
+        // makes sure no copy of the current key went out with the classical seal.
+        clock += Engine.PQ_ROTATE_MIN_SECONDS
+        sync(a, b, d)
+        sync(a, b, d)
+        assertNotNull(a.engine.state.value.kemKeys[d.me])
+        assertFalse(a.circle(id).classicalKeyOut)
+        assertEquals(a.circle(id).epoch, d.circle(id).epoch)
+        val toDee = dmsTo(a, d).filter { (it.second as? Roster2Body)?.circle?.epoch == a.circle(id).epoch }
+        assertTrue(toDee.isNotEmpty() && toDee.all { it.first.content.startsWith("q3:") })
+    }
+
+    @Test
     fun anAdminWithoutMlKemKeepsTheCircleWorking() = runTest {
         val a = Phone("Ana", pq = false); val b = Phone("Ben")
         val id = circleWith(a, b)
