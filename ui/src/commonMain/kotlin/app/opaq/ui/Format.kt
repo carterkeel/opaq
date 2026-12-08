@@ -17,7 +17,8 @@ object Format {
         else -> "${seconds / 86_400} d ago"
     }
 
-    fun isOffline(loc: MemberLocation?, now: Long): Boolean = loc == null || now - loc.time > Engine.OFFLINE_AFTER_SECONDS
+    fun isOffline(loc: MemberLocation?, now: Long): Boolean =
+        loc == null || now - loc.time > if (loc.restingSince != null) Engine.RESTING_OFFLINE_AFTER_SECONDS else Engine.OFFLINE_AFTER_SECONDS
 
     /**
      * What the ring round someone's picture says: exact, approximate (neighbourhood or city), or
@@ -113,10 +114,13 @@ object Format {
             // A drive held through a stop at lights (#155) says so rather than "0 mph".
             if (s != null && (loc.activity == Activity.DRIVING || loc.activity == Activity.CYCLING)) parts += if (s < 1f) "stopped" else speed(s)
         }
+        // An iPhone that has gone to sleep while still sends nothing more until it moves (#170).
+        val resting = loc.restingSince?.takeIf { !stale && loc.activity == Activity.STILL }
+        if (resting != null) parts += "here for ${duration((now - resting).coerceAtLeast(0))}"
         if (showBattery) loc.battery?.let { parts += "$it%" }
         // Shared roughly (#157): say so, with how far off it could be.
         approximate(loc)?.let { parts += it }
-        parts += ago(age)
+        if (resting == null) parts += ago(age)
         return parts.joinToString(" · ")
     }
 

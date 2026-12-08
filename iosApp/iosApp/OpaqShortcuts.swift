@@ -247,9 +247,9 @@ enum ShortcutNotices {
     private static let pauseEndId = "opaq-pause-end"
 
     /** Sharing started from a shortcut, automation or Control Center: always say so. */
-    static func sharingStarted() {
+    static func sharingStarted(from source: String = "Shortcuts or Control Center") {
         post(id: UUID().uuidString, title: "Opaq is sharing your location",
-             body: "Sharing was turned on from Shortcuts or Control Center. Open Opaq to see who can see you.", after: nil)
+             body: "Sharing was turned on from \(source). Open Opaq to see who can see you.", after: nil)
     }
 
     /**

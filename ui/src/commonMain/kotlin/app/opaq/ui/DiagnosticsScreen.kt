@@ -67,9 +67,9 @@ fun DiagnosticsScreen(state: AppState, actions: Actions, onBack: () -> Unit) {
                 shape = RoundedCornerShape(14.dp),
                 modifier = Gutter.fillMaxWidth().padding(bottom = 24.dp),
             ) {
-                Column(Modifier.padding(14.dp).horizontalScroll(rememberScrollState())) {
+                Column(Modifier.padding(14.dp)) {
                     recent.forEach { line ->
-                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, softWrap = false)
+                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 2.dp))
                     }
                 }
             }

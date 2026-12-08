@@ -1,6 +1,8 @@
 package app.opaq.core
 
+import app.opaq.core.model.Activity
 import app.opaq.core.model.LocationSample
+import app.opaq.core.model.MemberLocation
 import app.opaq.core.nostr.RelayReplies
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,5 +81,50 @@ class QuietRunningTest {
         assertEquals(RelayReplies.LONG_HOLD_MILLIS, RelayReplies.publishHoldMillis("Policy violated and pubkey is not in our web of trust."))
         assertNull(RelayReplies.publishHoldMillis("duplicate: already have this event"))
         assertNull(RelayReplies.publishHoldMillis("invalid: bad signature"))
+    }
+
+    @Test
+    fun stillPhoneSleepsAfterTwoMinutesAndSaysSince() {
+        val p = MotionPolicy()
+        p.add(still(now))
+        p.markPublished(now)
+        assertEquals(false, p.shouldSleep(now + MotionPolicy.SLEEP_AFTER_SECONDS - 1), "not yet")
+        assertEquals(true, p.shouldSleep(now + MotionPolicy.SLEEP_AFTER_SECONDS))
+        val last = p.snapshot(80, null, now + 120, resting = true)
+        assertEquals(now, last?.restingSince, "says since when it came to rest")
+        assertNull(p.snapshot(80, null, now + 120)?.restingSince, "ordinary updates don't")
+
+        // A motion hint (or the locate button) wants fresh fixes, not sleep.
+        p.motionHint(now + 130)
+        assertEquals(false, p.shouldSleep(now + 140))
+    }
+
+    @Test
+    fun relaunchedPhoneCanSleepSooner() {
+        val p = MotionPolicy()
+        p.add(still(now))
+        p.markPublished(now)
+        val soon = now + MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS
+        assertEquals(false, p.shouldSleep(soon - 1, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
+        assertEquals(true, p.shouldSleep(soon, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
+        assertEquals(false, p.shouldSleep(soon), "the usual wait is still two minutes")
+    }
+
+    @Test
+    fun movingPhoneNeverSleeps() {
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.markPublished(now + 5)
+        assertEquals(false, p.shouldSleep(now + 600))
+        assertNull(p.snapshot(80, null, now + 600, resting = true)?.restingSince)
+    }
+
+    @Test
+    fun restingClaimIsOnlyKeptOnAStillUpdateThatIsntFromTheFuture() {
+        val loc = MemberLocation(41.0, -87.0, 5f, activity = Activity.STILL, time = now, restingSince = now - 3600)
+        assertEquals(loc, plausibleLocation(loc))
+        assertNull(plausibleLocation(loc.copy(restingSince = now + 5))?.restingSince)
+        assertNull(plausibleLocation(loc.copy(activity = Activity.DRIVING))?.restingSince)
     }
 }

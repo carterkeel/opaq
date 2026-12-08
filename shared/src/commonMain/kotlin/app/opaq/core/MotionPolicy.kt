@@ -49,6 +49,9 @@ class MotionPolicy {
     private var slowSince: Long? = null
     private var walkingSince: Long? = null
 
+    /** When the phone's activity became still, on this phone's clock; null while it isn't. */
+    private var stillAt: Long? = null
+
     /**
      * Adds a fix that arrived at [receivedAt] (this phone's clock) and was [ageSeconds] old then.
      * A fix already older than [MAX_FIX_AGE] (a cached position from before sharing started, maybe
@@ -110,7 +113,7 @@ class MotionPolicy {
         if (activity != Activity.DRIVING || raw == Activity.DRIVING) {
             slowSince = null
             walkingSince = null
-            activity = raw
+            moveTo(raw, at)
             return
         }
         val slow = slowSince ?: at.also { slowSince = it }
@@ -119,8 +122,13 @@ class MotionPolicy {
         if (walkedOff || at - slow >= STOP_TAKEOVER_SECONDS) {
             slowSince = null
             walkingSince = null
-            activity = raw
+            moveTo(raw, at)
         }
+    }
+
+    private fun moveTo(next: Activity, at: Long) {
+        if (next == Activity.STILL) { if (activity != Activity.STILL || stillAt == null) stillAt = at } else stillAt = null
+        activity = next
     }
 
     /** No fix has arrived for [QUIET_SECONDS]. */
@@ -167,6 +175,18 @@ class MotionPolicy {
         if (latest == null || last == null || wantsHighAccuracy(now) || lastPublishedMoving == true) return FAST_CHECK_MILLIS
         val due = last + (STILL_INTERVAL * jitter).toLong() - now
         return due.coerceIn(1L, SLOW_CHECK_SECONDS) * 1000
+    }
+
+    /**
+     * Whether a phone that can sleep while still (iOS, #170) should now: it has been still for
+     * [SLEEP_AFTER_SECONDS], its last update said so, and nothing wants a fresh fix. It sends one
+     * last update marked with [snapshot]'s `resting` first.
+     */
+    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS): Boolean {
+        val since = stillAt ?: return false
+        if (activity != Activity.STILL || latest == null || lastPublishAt == null || lastPublishedMoving != false) return false
+        if (refreshUntil?.let { now <= it } == true || motionHintAt?.let { now - it < HINT_SECONDS } == true) return false
+        return now - since >= after
     }
 
     /** Publish on the next check, e.g. right after joining a circle, so nobody waits for the next interval. */
@@ -217,7 +237,7 @@ class MotionPolicy {
      * A still update is stamped [now]: the phone is confirming it's still there, even if no new
      * fix arrived (iOS sends none until it moves 25 m).
      */
-    fun snapshot(battery: Int?, status: String? = null, now: Long? = null): MemberLocation? {
+    fun snapshot(battery: Int?, status: String? = null, now: Long? = null, resting: Boolean = false): MemberLocation? {
         val last = buffer.lastOrNull() ?: return null
         val points = buffer.filter { it.time >= last.time - 60 }.takeLast(6).map { Point(round6(it.lat), round6(it.lon), it.time) }
         return MemberLocation(
@@ -233,6 +253,7 @@ class MotionPolicy {
             time = if (now != null && activity == Activity.STILL) last.time + max(0L, now - (lastFixAt ?: now)) else last.time,
             points = points,
             status = status,
+            restingSince = stillAt?.takeIf { resting && activity == Activity.STILL },
         )
     }
 
@@ -256,6 +277,12 @@ class MotionPolicy {
 
         /** No fix for this long means the phone has stopped (moving phones get one every few seconds). */
         const val QUIET_SECONDS = 60L
+
+        /** A phone that can sleep (iOS) does so after being still this long (#170). */
+        const val SLEEP_AFTER_SECONDS = 120L
+
+        /** Just after sharing (re)starts, e.g. iOS relaunching the app: sleep after this long, so iOS can't suspend it first. */
+        const val RELAUNCH_SLEEP_AFTER_SECONDS = 20L
 
         /** A drive becomes walking after this long at steady walking pace (#155). */
         const val WALK_TAKEOVER_SECONDS = 120L

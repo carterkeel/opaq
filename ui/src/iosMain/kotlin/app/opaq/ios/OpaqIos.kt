@@ -84,8 +84,10 @@ object OpaqIos {
     val engine: Engine by lazy {
         // Debug builds may use a relay on this Mac over plain ws://; release builds never do.
         RelayUrls.allowLocalPlaintext = Platform.isDebugBinary
+        val store = IosStateStore()
+        DemoSeed.runIfRequested(store)
         Engine(
-            store = IosStateStore(),
+            store = store,
             scope = scope,
             now = ::epochSeconds,
             // A Kotlin String passed through C varargs isn't bridged to NSString and crashes; cast it.
@@ -207,9 +209,11 @@ object OpaqIos {
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidEnterBackgroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App in the background")
+            location.appBackgrounded()
         }
         center.addObserverForName(UIApplicationWillEnterForegroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App opened")
+            location.appOpened()
         }
     }
 

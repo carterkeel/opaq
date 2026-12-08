@@ -106,6 +106,8 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
     // iOS has no persistent notification: it shows location use at the top of the screen. On
     // iPhones with a Dynamic Island that's a blue pill, which can be swiped away once location
     // access is Always (IosLocationService.wantsSession); Settings → Sharing shows how.
+    override val supportsSleepWhileStill: Boolean get() = true
+
     override val sharingIndicatorText: String
         get() = if (hasDynamicIsland()) "While you're sharing, a blue pill shows at the top of the screen. Settings → Sharing shows how to hide it"
         else "While you're sharing, iOS shows the location arrow at the top of the screen"
@@ -113,7 +115,9 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
     override val sharingHint: @Composable () -> Unit = {
         val authorization by location.authorization.collectAsState()
         val island = remember { hasDynamicIsland() }
-        if (island) PillSwipeHint(needsAlways = authorization != kCLAuthorizationStatusAuthorizedAlways)
+        // With Always access iOS shows no pill at all (showsBackgroundLocationIndicator is off and
+        // there's no background session), so there's nothing to hide: only While Using gets the card.
+        if (island && authorization != kCLAuthorizationStatusAuthorizedAlways) PillSwipeHint(needsAlways = true)
     }
 
     /**

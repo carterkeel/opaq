@@ -49,6 +49,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +59,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -358,18 +361,23 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         val from = mapSlot
         val whole = root
         if (from != null && whole != null) {
-            val w = lerp(from.width, whole.size.width.toFloat(), grow)
-            val h = lerp(from.height, whole.size.height.toFloat(), grow)
-            val x = lerp(from.left, 0f, grow)
-            val y = lerp(from.top, 0f, grow)
+            // Full screen means the whole window, under the status bar and home indicator too. The
+            // screen's root sits inside them, so the map is placed by where the window's corners are.
+            val density = LocalDensity.current
+            val window = LocalWindowInfo.current.containerSize
+            val origin = whole.positionInWindow()
+            val w = lerp(from.width, window.width.toFloat(), grow)
+            val h = lerp(from.height, window.height.toFloat(), grow)
+            val x = lerp(from.left, -origin.x, grow)
+            val y = lerp(from.top, -origin.y, grow)
+            val barTop = origin.y
             val canStart = starts.any { !it.approximate }
             Box(
                 Modifier
+                    // Unbounded, so the screen's own size (inside the bars) doesn't cap the map's.
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .layout { measurable, _ ->
-                        val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)))
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                    }
+                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
                     .clip(RoundedCornerShape(MAP_CORNER * (1f - grow)))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
@@ -385,7 +393,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 MapRoundButton(
                     if (fullMap) AppIcons.FullscreenExit else AppIcons.Fullscreen,
                     if (fullMap) "Exit full screen" else "Full screen",
-                    Modifier.align(if (fullMap) Alignment.TopEnd else Alignment.BottomEnd).padding(MAP_PILL_INSET),
+                    Modifier.align(if (fullMap) Alignment.TopEnd else Alignment.BottomEnd).padding(top = with(density) { (barTop * grow).toDp() }).padding(MAP_PILL_INSET),
                 ) { fullMap = !fullMap }
             }
         }

@@ -1398,6 +1398,7 @@ class Engine(
             hideInRecents = if (_recovery.value == null) state.value.hideInRecents else decrypted.hideInRecents,
             historyDays = if (_recovery.value == null) state.value.historyDays else decrypted.historyDays,
             keepDiagnostics = if (_recovery.value == null) state.value.keepDiagnostics else decrypted.keepDiagnostics,
+            sleepWhileStill = if (_recovery.value == null) state.value.sleepWhileStill else decrypted.sleepWhileStill,
         )
         val keys = KeyPair(restored.identitySecretHex.hexToBytes())
         val recovering = _recovery.value != null
@@ -1564,6 +1565,10 @@ class Engine(
         diagnostics?.clear()
         lastOutcome = null
         loggedShareStatus.clear()
+    }
+
+    suspend fun setSleepWhileStill(on: Boolean) {
+        update { it.copy(sleepWhileStill = on) }
     }
 
     suspend fun setKeepDiagnostics(on: Boolean) {
@@ -2334,6 +2339,12 @@ class Engine(
         const val OFFLINE_AFTER_SECONDS = 45 * 60L
 
         /**
+         * A phone that said it came to rest (`MemberLocation.restingSince`) may stay quiet this long
+         * before it shows as offline: it sends nothing while it sleeps (#170).
+         */
+        const val RESTING_OFFLINE_AFTER_SECONDS = 24 * 3600L
+
+        /**
          * How long the periodic loop waits from [t]: a minute, or until just after the next hour
          * starts if that's sooner. Location tags and publisher keys change every hour, so subscribing
          * to the new hour's tags at once means the first updates of each hour aren't held up for up to
@@ -2494,6 +2505,8 @@ internal fun plausibleLocation(loc: MemberLocation): MemberLocation? {
         heading = loc.heading?.takeIf { it in 0f..360f },
         battery = loc.battery?.takeIf { it in 0..100 },
         status = loc.status?.takeIf { it == MemberLocation.PAUSED || it == MemberLocation.LOW_BATTERY },
+        // Only a resting phone's own still update says so, and never from after the update itself.
+        restingSince = loc.restingSince?.takeIf { loc.activity == Activity.STILL && it in 1..loc.time },
     )
 }
 

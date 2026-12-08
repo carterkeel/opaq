@@ -839,7 +839,16 @@ fun SettingsSectionScreen(
                         }
                     }
                 }
-                platform.sharingHint?.let { hint -> Box(Gutter.padding(top = 8.dp, bottom = 8.dp)) { hint() } }
+                if (platform.supportsSleepWhileStill) {
+                    SwitchRow(
+                        "Sleep while still",
+                        if (state.sleepWhileStill) "Saves battery. While your phone rests, others' updates reach it about once an hour, so their history has gaps" else "Off. Opaq keeps running while you're still, which uses more battery",
+                        state.sleepWhileStill,
+                        AppIcons.Battery,
+                    ) { actions.setSleepWhileStill(it) }
+                }
+                // Asleep while still, Opaq isn't using location, so the pill goes away by itself: no need to explain hiding it.
+                if (!state.sleepWhileStill) platform.sharingHint?.let { hint -> Box(Gutter.padding(top = 8.dp, bottom = 8.dp)) { hint() } }
                 AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     Column {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
