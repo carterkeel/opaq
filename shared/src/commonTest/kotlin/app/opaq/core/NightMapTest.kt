@@ -81,7 +81,7 @@ class NightMapTest {
         val road = Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],5,["rgba",240,140,60,1],6,["rgba",255,200,130,1]]""")
         val night = assertNotNull(NightMap.recolor("road_motorway", "transportation", "line", "line-color", road)) as JsonArray
         assertEquals(7, night.size)
-        assertTrue(color(night[4]).toHsl().l < 0.5)
+        assertTrue(color(night[4]).toHsl().l in 0.4..0.55, "motorway ${color(night[4]).toHsl()}")
         // An expression that only looks like one is left alone.
         assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["rgba",["get","r"],0,0,1]""")))
     }
