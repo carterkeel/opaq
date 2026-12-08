@@ -31,6 +31,9 @@ internal const val MAP_FADE_MILLIS = 1500
 /** The dark map's land, for anything drawn in Compose that should match it. */
 internal val NightLand = Color(NightMap.Rgba.of(NightMap.LAND).argb())
 
+/** People's pins and groups on the dark map: the dark theme's raised surface (`surfaceVariant`), darker than the map. */
+internal val PinBackdropNight = Color(0xFF1E293B)
+
 /** The dark map's label outline. */
 internal val NightHalo = Color(NightMap.Rgba.of(NightMap.HALO).argb())
 
@@ -92,7 +95,7 @@ private suspend fun readNightPaint(mapState: MapState): List<NightPaintEntry> {
             out += NightPaintEntry(layer.id, property, light, night)
         }
         val patterned = layer.type == "fill" && runCatching { layer.getProperty("fill-pattern") }.getOrNull() != null
-        for ((property, values) in NightMap.otherNightPaint(layer.type, patterned)) {
+        for ((property, values) in NightMap.otherNightPaint(layer.id, layer.type, patterned)) {
             val light = runCatching { layer.getProperty(property) }.getOrNull() ?: values.second
             out += NightPaintEntry(layer.id, property, light, values.first)
         }

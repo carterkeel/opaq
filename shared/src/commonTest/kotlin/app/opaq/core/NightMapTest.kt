@@ -31,9 +31,11 @@ class NightMapTest {
     fun landIsDarkNavyAndWaterDarkerStill() {
         val land = color(NightMap.recolor("background", null, "background", "background-color", JsonPrimitive("#f8f4f0"))).toHsl()
         val water = color(NightMap.recolor("water", "water", "fill", "fill-color", JsonPrimitive("rgb(158,189,255)"))).toHsl()
-        // Dark, but not black: a navy like the app's dark screens.
-        assertTrue(land.l in 0.12..0.25 && land.h in 210.0..235.0, "land $land")
-        assertTrue(water.l in 0.06..0.16, "water $water")
+        // Dark, but not black, and a greyer slate than the app's own navy.
+        assertTrue(land.l in 0.2..0.32 && land.h in 205.0..235.0, "land $land")
+        assertTrue(water.l in 0.12..0.22, "water $water")
+        // The buttons and people sheet (Ink #0F172A up to #1E293B, lightness 0.11 to 0.17) mustn't blend into it.
+        assertTrue(land.l - 0.17 >= 0.07, "land too close to the app's surfaces: $land")
         assertTrue(land.l - water.l >= 0.05, "land and water must stay apart: $land, $water")
     }
 
@@ -53,7 +55,7 @@ class NightMapTest {
         assertTrue(text.l > 0.9, "text $text")
         assertTrue(street.l > 0.8, "street names $street")
         // Every label gets a solid dark outline, street names too (Liberty gives them none).
-        val halo = NightMap.otherNightPaint("symbol", patterned = false).getValue("text-halo-color").first
+        val halo = NightMap.otherNightPaint("label_city", "symbol", patterned = false).getValue("text-halo-color").first
         assertTrue(color(halo).toHsl().l < NightMap.LAND.l, "halo $halo")
         assertTrue(color(halo).a > 0.9)
     }
@@ -75,13 +77,22 @@ class NightMapTest {
     fun readsColoursAsMapLibreNativeGivesThemBack() {
         // The map reads paint back with colours as ["rgba", r, g, b, a], in zoom expressions too.
         val water = assertNotNull(NightMap.recolor("water", "water", "fill", "fill-color", Json.parseToJsonElement("""["rgba",158,189,255,1]""")))
-        assertTrue(color(water).toHsl().l < 0.16)
+        assertTrue(color(water).toHsl().l < 0.22)
         val road = Json.parseToJsonElement("""["interpolate",["linear"],["zoom"],5,["rgba",240,140,60,1],6,["rgba",255,200,130,1]]""")
         val night = assertNotNull(NightMap.recolor("road_motorway", "transportation", "line", "line-color", road)) as JsonArray
         assertEquals(7, night.size)
-        assertTrue(color(night[4]).toHsl().l < 0.5)
+        assertTrue(color(night[4]).toHsl().l in 0.4..0.55, "motorway ${color(night[4]).toHsl()}")
         // An expression that only looks like one is left alone.
         assertNull(NightMap.recolor("x", null, "line", "line-color", Json.parseToJsonElement("""["rgba",["get","r"],0,0,1]""")))
+    }
+
+    @Test
+    fun highwayShieldsKeepTheirDaytimeLook() {
+        // Dark numbers on light badges: a night outline or light text made them unreadable.
+        for (id in listOf("highway-shield-us-interstate", "road_shield_us", "highway-shield-non-us")) {
+            assertNull(NightMap.recolor(id, "transportation_name", "symbol", "text-color", JsonPrimitive("#000")))
+            assertTrue(NightMap.otherNightPaint(id, "symbol", patterned = false).isEmpty())
+        }
     }
 
     @Test
