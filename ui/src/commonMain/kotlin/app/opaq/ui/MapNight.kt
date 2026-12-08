@@ -92,7 +92,7 @@ private suspend fun readNightPaint(mapState: MapState): List<NightPaintEntry> {
             out += NightPaintEntry(layer.id, property, light, night)
         }
         val patterned = layer.type == "fill" && runCatching { layer.getProperty("fill-pattern") }.getOrNull() != null
-        for ((property, values) in NightMap.otherNightPaint(layer.type, patterned)) {
+        for ((property, values) in NightMap.otherNightPaint(layer.id, layer.type, patterned)) {
             val light = runCatching { layer.getProperty(property) }.getOrNull() ?: values.second
             out += NightPaintEntry(layer.id, property, light, values.first)
         }

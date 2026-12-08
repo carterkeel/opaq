@@ -19,24 +19,26 @@ import kotlin.math.roundToInt
  */
 object NightMap {
     /** The night colours, as hue (degrees), saturation and lightness (0–1). */
-    val LAND = Hsl(223.0, 0.31, 0.17)
-    val WATER = Hsl(219.0, 0.45, 0.10)
-    val BUILDING = Hsl(223.0, 0.24, 0.215)
-    private val BUILDING_EDGE = Hsl(223.0, 0.22, 0.26)
-    private val MINOR_ROAD = Hsl(223.0, 0.20, 0.29)
-    private val PATH = Hsl(223.0, 0.16, 0.27)
-    private val MAJOR_ROAD = Hsl(223.0, 0.19, 0.37)
-    private val MOTORWAY = Hsl(32.0, 0.30, 0.40)
-    private val CASING = Hsl(223.0, 0.30, 0.13)
-    private val RAIL = Hsl(223.0, 0.12, 0.34)
-    private val BOUNDARY = Hsl(223.0, 0.16, 0.50)
-    private val AEROWAY = Hsl(223.0, 0.22, 0.23)
+    // A greyer, lighter slate than the app's own navy (Ink #0F172A up to #1E293B), so the buttons,
+    // circle picker and people sheet stand out against the map rather than blending into it.
+    val LAND = Hsl(220.0, 0.14, 0.26)
+    val WATER = Hsl(210.0, 0.32, 0.18)
+    val BUILDING = Hsl(220.0, 0.12, 0.31)
+    private val BUILDING_EDGE = Hsl(220.0, 0.12, 0.36)
+    private val MINOR_ROAD = Hsl(220.0, 0.12, 0.38)
+    private val PATH = Hsl(220.0, 0.10, 0.35)
+    private val MAJOR_ROAD = Hsl(220.0, 0.12, 0.47)
+    private val MOTORWAY = Hsl(34.0, 0.42, 0.50)
+    private val CASING = Hsl(220.0, 0.16, 0.21)
+    private val RAIL = Hsl(220.0, 0.08, 0.42)
+    private val BOUNDARY = Hsl(220.0, 0.12, 0.58)
+    private val AEROWAY = Hsl(220.0, 0.13, 0.31)
 
     /** Labels' outline at night: darker than the land, so light text stands out on anything. */
-    val HALO = Hsl(223.0, 0.38, 0.09)
+    val HALO = Hsl(220.0, 0.25, 0.12)
 
     /** Ice (Antarctica) and the Arctic Ocean, for filling past the world's edges. */
-    val ICE = Hsl(200.0, 0.18, 0.23)
+    val ICE = Hsl(200.0, 0.14, 0.32)
 
     /** Paint properties that hold colours, by layer type. */
     fun colorProperties(type: String): List<String> = when (type) {
@@ -54,7 +56,8 @@ object NightMap {
      * when the style leaves them unset: the shaded relief is dimmed, and patterned fills (wetland,
      * squares) faded, since their pictures are drawn for a light map.
      */
-    fun otherNightPaint(type: String, patterned: Boolean): Map<String, Pair<JsonElement, JsonElement>> = when {
+    fun otherNightPaint(layerId: String, type: String, patterned: Boolean): Map<String, Pair<JsonElement, JsonElement>> = when {
+        isShield(layerId) -> emptyMap()
         type == "raster" -> mapOf("raster-brightness-max" to (JsonPrimitive(0.28) to JsonPrimitive(1.0)), "raster-saturation" to (JsonPrimitive(-0.6) to JsonPrimitive(0.0)))
         type == "fill" && patterned -> mapOf("fill-opacity" to (JsonPrimitive(0.18) to JsonPrimitive(1.0)))
         // Every label gets a solid dark outline at night, street names too (Liberty draws those
@@ -71,6 +74,7 @@ object NightMap {
      * [type] layer), whose light value is [light]; null when it has no colours to change.
      */
     fun recolor(layerId: String, sourceLayer: String?, type: String, property: String, light: JsonElement): JsonElement? {
+        if (isShield(layerId)) return null
         val night = roleFor(layerId, sourceLayer, type, property)
         var changed = false
         fun walk(e: JsonElement): JsonElement = when (e) {
@@ -82,6 +86,12 @@ object NightMap {
         val out = walk(light)
         return if (changed) out else null
     }
+
+    /**
+     * Road number shields (interstates, US highways) keep their daytime look: dark numbers on
+     * their own light badges, which read fine on a dark map. Night text and outlines made them unreadable.
+     */
+    private fun isShield(layerId: String) = "shield" in layerId
 
     /** How one layer's colours change, keeping each colour's own transparency. */
     private fun roleFor(id: String, source: String?, type: String, property: String): (Rgba) -> Rgba {
@@ -110,7 +120,7 @@ object NightMap {
     private fun nightGround(c: Rgba): Rgba {
         val h = c.toHsl()
         val tinted = h.s >= 0.12
-        return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.3 else LAND.s * 0.7, 0.185 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
+        return c.withHsl(Hsl(if (tinted) h.h else LAND.h, if (tinted) minOf(h.s, 0.6) * 0.3 else LAND.s * 0.7, 0.29 + (h.l - 0.8).coerceIn(-0.2, 0.2) * 0.1))
     }
 
     /**
