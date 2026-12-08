@@ -249,12 +249,12 @@ class StoreScreenshots {
         }
 
         if (want("group")) {
-            // Tap the stack of Maya and Leo: their list pops up over the map (#146).
+            // Tap the pointer under Maya and Leo's group: their list pops up over the map (#146).
             val stack = device.wait(Until.findObject(By.descContains("people here")), 10_000) ?: error("no stack on the map")
             val count = stack.contentDescription
             val box = stack.visibleBounds
-            val faceY = box.top + (22 * context.resources.displayMetrics.density).toInt()
-            device.click(box.centerX(), faceY)
+            // The label sits over the group's pointer; tapping it (not a face) lists who's there.
+            device.click(box.centerX(), box.centerY())
             device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
             Thread.sleep(2_500) // the map moves, the list pops in
             shot("group")
@@ -560,7 +560,7 @@ class StoreScreenshots {
         val stack = device.wait(Until.findObject(By.descContains("people here")), 10_000) ?: error("no stack on the map")
         val count = stack.contentDescription
         val box = stack.visibleBounds
-        device.click(box.centerX(), box.top + (22 * context.resources.displayMetrics.density).toInt())
+        device.click(box.centerX(), box.centerY())
         device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
         Thread.sleep(1_500)
         windows("open")
@@ -582,6 +582,73 @@ class StoreScreenshots {
         device.executeShellCommand("mkdir -p $DIR")
         java.io.File(context.getExternalFilesDir(null), "check-group.txt").writeText(report.toString())
         device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-group.txt $DIR/check-group.txt")
+    }
+
+    /**
+     * Pinches the map in and out, slowly and quickly, and flings it, while the screen is recorded
+     * (the `zoomcheck` set), so groups of people forming and splitting can be watched frame by
+     * frame (#146). Frame times go in check-zoom.txt.
+     */
+    @Test
+    fun zoomCheck() {
+        assumeTrue(enabled)
+        val context = instrumentation.targetContext
+        val pkg = context.packageName
+        val report = StringBuilder()
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        waitFor("Sam", 40_000)
+        Thread.sleep(8_000) // map tiles
+        androidx.test.uiautomator.Configurator.getInstance().waitForIdleTimeout = 0
+        val map = device.findObject(By.clazz("android.view.SurfaceView"))
+            ?: device.findObject(By.clazz("android.view.TextureView"))
+            ?: device.findObject(By.pkg(pkg).depth(0))
+            ?: error("no map")
+        // Pinch in the top part of the screen, clear of the people sheet.
+        val h = map.visibleBounds.height()
+        map.setGestureMargins(0, (h * 0.08).toInt(), 0, (h * 0.5).toInt())
+        device.executeShellCommand("dumpsys gfxinfo $pkg reset")
+        fun step(name: String, wait: Long = 1_200, action: () -> Unit) {
+            mark(name.replace(' ', '-'))
+            action()
+            Thread.sleep(wait)
+        }
+        step("zoom out slowly") { map.pinchClose(0.8f, 600) }
+        step("zoom out more") { map.pinchClose(0.8f, 600) }
+        step("zoom in slowly", 1_500) { map.pinchOpen(0.8f, 600) }
+        step("zoom in more", 1_500) { map.pinchOpen(0.8f, 600) }
+        step("zoom in further", 1_500) { map.pinchOpen(0.8f, 800) }
+        step("fast out") { map.pinchClose(0.9f, 4_000) }
+        step("fast in") { map.pinchOpen(0.9f, 4_000) }
+        step("fast out again", 300) { map.pinchClose(0.9f, 4_000) }
+        step("fast in interrupted", 1_500) { map.pinchOpen(0.9f, 4_000) }
+        step("fling") {
+            val b = map.visibleBounds
+            device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4 + 80, 6)
+        }
+        step("zoom out to finish", 2_000) { map.pinchClose(0.8f, 600) }
+        // Out to the whole world, then pan east and back, so the people go off screen to the west (#146).
+        repeat(4) { step("world out $it", 800) { map.pinchClose(0.9f, 500) } }
+        repeat(4) {
+            step("pan east $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() + b.width() / 4, b.top + h / 4, b.centerX() - b.width() / 4, b.top + h / 4, 60)
+            }
+        }
+        repeat(4) {
+            step("pan west $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4, 60)
+            }
+        }
+        val info = device.executeShellCommand("dumpsys gfxinfo $pkg")
+        val lines = info.lines().filter { l -> listOf("Total frames rendered", "Janky frames", "50th percentile", "90th percentile", "95th percentile", "99th percentile").any { l.trim().startsWith(it) } }
+        report.append("map: ${map.className} ${map.visibleBounds}\n").append(lines.joinToString("\n") { it.trim() }).append("\n")
+        Log.i(TAG, report.toString())
+        device.executeShellCommand("mkdir -p $DIR")
+        java.io.File(context.getExternalFilesDir(null), "check-zoom.txt").writeText(report.toString())
+        device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-zoom.txt $DIR/check-zoom.txt")
     }
 
     private fun mark(name: String) = Log.i(TAG, "mark $name")

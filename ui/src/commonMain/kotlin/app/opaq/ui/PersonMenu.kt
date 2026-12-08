@@ -245,6 +245,15 @@ internal const val GROUP_LIST_MAX_ROWS = 4
 internal val GROUP_ARROW_GAP = 6.dp
 
 /**
+ * How far down a stack's list reaches, so the people sheet can make way for it: its [bottom] edge
+ * when fully grown, in its parent's pixels (0 until it's first placed).
+ */
+@androidx.compose.runtime.Stable
+internal class GroupReach {
+    var bottom by androidx.compose.runtime.mutableFloatStateOf(0f)
+}
+
+/**
  * The people in a stack of faces on the map (#146), popping up from the stack like the long-press
  * menu: above the faces with its arrow just over the top one (below the faces, past their pointer,
  * when there's no room above). It grows out of the arrow's tip. Tap someone to zoom to them, their
@@ -265,6 +274,7 @@ internal fun GroupBubble(
     onProfile: (String) -> Unit,
     personMenu: @Composable (String, Offset?, () -> Unit) -> Unit,
     onDismiss: () -> Unit,
+    reach: GroupReach = remember { GroupReach() },
 ) {
     val open = faces != null
     // Kept while it shrinks away after closing.
@@ -300,7 +310,11 @@ internal fun GroupBubble(
                 IntOffset(((area.left + area.right) / 2).roundToPx(), (area.top - GROUP_ARROW_GAP).roundToPx()),
                 // Below: past the pointer under the faces.
                 IntOffset(((area.left + area.right) / 2).roundToPx(), (area.bottom + 14.dp).roundToPx()),
-            ) { b, x, w -> below = b; arrowX = x; width = w; if (w > 1f) placed = true }
+            ) { b, x, w, bottom ->
+                below = b; arrowX = x; width = w
+                reach.bottom = bottom
+                if (w > 1f) placed = true
+            }
         }
     }
     Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
@@ -385,7 +399,8 @@ internal fun GroupBubble(
 private class AtFaces(
     private val above: IntOffset,
     private val below: IntOffset,
-    private val onPlaced: (below: Boolean, arrowX: Float, width: Float) -> Unit,
+    /** Also gets the list's bottom edge, from the parent's top. */
+    private val onPlaced: (below: Boolean, arrowX: Float, width: Float, bottom: Float) -> Unit,
 ) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
         val margin = (windowSize.width * 0.03f).toInt().coerceAtLeast(16)
@@ -394,7 +409,11 @@ private class AtFaces(
         val tip = if (goBelow) IntOffset(anchorBounds.left + below.x, anchorBounds.top + below.y) else IntOffset(anchorBounds.left + above.x, tipAbove)
         val x = (tip.x - popupContentSize.width / 2).coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin))
         val y = if (goBelow) tip.y else tip.y - popupContentSize.height
-        onPlaced(goBelow, (tip.x - x).toFloat().coerceIn(0f, popupContentSize.width.toFloat()), popupContentSize.width.toFloat().coerceAtLeast(1f))
-        return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+        val top = y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        onPlaced(
+            goBelow, (tip.x - x).toFloat().coerceIn(0f, popupContentSize.width.toFloat()), popupContentSize.width.toFloat().coerceAtLeast(1f),
+            (top + popupContentSize.height - anchorBounds.top).toFloat(),
+        )
+        return IntOffset(x, top)
     }
 }

@@ -1,5 +1,14 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
+import android.os.Build
+import android.view.RoundedCorner
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.systemGestureExclusion
 import android.graphics.BitmapFactory
 import android.app.Activity
 import android.content.Context
@@ -39,6 +48,22 @@ actual fun decodeImage(bytes: ByteArray): ImageBitmap? =
     } catch (_: Throwable) {
         null
     }
+
+actual fun Modifier.keepClearOfBackGesture(): Modifier = systemGestureExclusion()
+
+@Composable
+actual fun bottomEdge(): BottomEdge {
+    val density = LocalDensity.current
+    // Reading the insets here also recomposes when they change (the keyboard, rotating).
+    val keyboard = WindowInsets.ime.getBottom(density)
+    val tappable = WindowInsets.tappableElement.getBottom(density)
+    val bars = WindowInsets.navigationBars.getBottom(density)
+    // Android 12+ says how round the screen's corners are; null when the window isn't against them.
+    val corner = if (Build.VERSION.SDK_INT >= 31) {
+        LocalView.current.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
+    } else 0
+    return with(density) { BottomEdge(corner.toDp(), maxOf(keyboard, tappable).toDp(), bars.toDp()) }
+}
 
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)

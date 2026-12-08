@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -120,6 +121,13 @@ private val AppTypography = Typography(
     labelSmall = TextStyle(fontFamily = System, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp),
 )
 
+/**
+ * Concentric corners: the corner radius for a shape set [padding] inside one whose corners have
+ * radius [outer], so both corners share a centre and the gap stays even round the bend. Zero once
+ * the padding reaches the outer radius (the inner shape's corner is then square).
+ */
+fun concentricRadius(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(0.dp)
+
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -157,3 +165,34 @@ fun OpaqTheme(mode: String = THEME_SYSTEM, content: @Composable () -> Unit) {
 /** The "verified" green, readable in both themes. */
 @Composable
 fun verifiedGreen(): Color = if (LocalDarkTheme.current) Palette.GreenDark else Palette.Green
+
+/**
+ * People on the map (#146). Someone on their own is a [SINGLE_FACE] face on a small white pointer.
+ * People whose pins would overlap form a group, its faces sized by how recently each moved compared
+ * with the others: one [LARGE_FACE], most between [MEDIUM_HIGH] and [MEDIUM_LOW], a few [SMALL_FACE].
+ * They're [GAP] apart on one white backdrop [MARGIN] round each face that tapers into a pointer
+ * [GROUP_TAIL] long, whose tip is the group's middle. All in dp.
+ */
+object MapPins {
+    const val SINGLE_FACE = 39f
+    const val SMALL_FACE = 21f
+    const val MEDIUM_LOW = 26f
+    const val MEDIUM_HIGH = 32.5f
+    const val LARGE_FACE = 47f
+    const val GAP = 4f
+    const val MARGIN = 4.5f
+
+    /** Pins closer than this are grouped. */
+    const val GROUP_GAP = SINGLE_FACE + 5f
+
+    /** How far a pointer shows below its face or backdrop, and a single pin's pointer's width at its base. */
+    const val SINGLE_TAIL = 15.5f
+    const val GROUP_TAIL = 17f
+    const val SINGLE_ARROW = 26f
+
+    /** How far a single pin's pointer reaches up inside its face, so the two join with no gap. */
+    const val ARROW_INSET = 13f
+
+    /** Roughly how long a face takes to glide into or out of a group, in ms. */
+    const val SETTLE_MILLIS = 420
+}

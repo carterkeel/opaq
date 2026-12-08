@@ -12,12 +12,12 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
-import java.util.regex.Pattern
 
 /**
  * Smoke test of the first-run path, driven through the real screen like a person would (UI
@@ -431,21 +431,31 @@ class CreateCircleTest {
         // Place alerts (#151): add one where the map is, see it listed, then delete it.
         waitFor("Place alerts").click()
         waitFor("Add a place").click()
-        // Once this phone has shared a location, a row of people (you first) moves the place to them.
-        val placeHint = find(By.text(Pattern.compile("Tap someone to go to them.*|Move the map and tap where.*")), 20_000)
-            ?: run { logScreen(); error("The new place hint didn't appear") }
-        if (placeHint.text.startsWith("Tap someone")) {
-            waitFor("You").click()
-            find(By.text(Pattern.compile("Where you (are now|were).*")), 10_000)
-                ?: run { logScreen(); error("Tapping You didn't move the place to you") }
-        }
-        val placeName = find(By.clazz("android.widget.EditText"), 10_000) ?: error("no place name field")
-        placeName.click()
+        // Adding a place is a few steps: name, then where it is, then when to alert.
+        val placeName = find(By.clazz("android.widget.EditText"), 20_000) ?: run { logScreen(); error("The new place screen didn't open") }
         placeName.text = "Home"
         device.pressBack() // close the keyboard
+        waitFor("Next").click()
+        waitFor("Where is it?")
+        // Once this phone has shared a location, "Move to someone" on the map lists everyone (you
+        // first), and picking one moves the place to them.
+        find(By.text("Move to someone"), 5_000)?.let { move ->
+            move.click()
+            waitFor("Put it where someone is")
+            waitFor("You").click()
+            device.wait(Until.gone(By.text("Put it where someone is")), 10_000)
+        }
         Thread.sleep(2_000) // let the map load
         shot("place-new")
-        waitFor("Add place").click() // pinned under the settings, no scrolling needed
+        waitFor("Next").click()
+        // With two or more circles (this test has made several by now) a step asks which one the
+        // place is for; the default, every circle, is fine.
+        find(By.text("Who should it watch?"), 5_000)?.let {
+            shot("place-circles")
+            waitFor("Next").click()
+        }
+        waitFor("Alert me when someone")
+        waitFor("Add place").click() // the last step saves
         waitFor("Add a place")
         waitFor("Home")
         shot("places")

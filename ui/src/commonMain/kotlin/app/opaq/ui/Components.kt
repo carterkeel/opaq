@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +11,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +69,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -80,9 +86,13 @@ import androidx.compose.ui.unit.sp
 // Screen chrome
 // -------------------------------------------------------------------------------------------------
 
-/** A plain top bar: back arrow, title, optional actions. No divider, like Signal. */
+/**
+ * A plain top bar: back arrow, title, optional actions. No divider, like Signal. [onInfo] puts an
+ * info button just after the title, for a screen whose explanation lives in an [InfoSheet] rather
+ * than in text on the screen.
+ */
 @Composable
-fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun TopBar(title: String, onBack: (() -> Unit)? = null, onInfo: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -91,7 +101,14 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.width(4.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (onInfo != null) {
+                IconButton(onClick = onInfo) {
+                    Icon(AppIcons.Info, contentDescription = "About $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         actions()
     }
 }
@@ -101,11 +118,12 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
 fun ScreenScaffold(
     title: String,
     onBack: () -> Unit,
+    onInfo: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(title, onBack, actions)
+        TopBar(title, onBack, onInfo, actions)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             content = content,
@@ -305,6 +323,28 @@ fun rememberHaptics(): Haptics {
 // -------------------------------------------------------------------------------------------------
 // Buttons, cards, text
 // -------------------------------------------------------------------------------------------------
+
+/** How tall a pill button is: 14 dp above and below a 20 dp line of text. */
+val BOTTOM_BUTTON_HEIGHT = 48.dp
+
+/**
+ * Places a row of buttons pinned to the bottom of a screen (one drawn inside the safe area, as
+ * every screen but home is): the same gap at the sides as below, measured from what you can see
+ * (above the keyboard or a three-button bar; a gesture bar or home indicator only pushes it up when
+ * it's taller than the gap). On a phone with rounded screen corners the gap grows until the pill's
+ * ends are concentric with them (gap = corner radius - half the button's height), never below the
+ * 24 dp gutter.
+ */
+@Composable
+fun Modifier.bottomButtons(): Modifier {
+    val edge = bottomEdge()
+    val density = LocalDensity.current
+    val inset = maxOf(24.dp, edge.corner - BOTTOM_BUTTON_HEIGHT / 2)
+    val fromScreen = maxOf(edge.covered + inset, edge.reserved)
+    // The screen is already padded up by the safe area; add only what's still missing.
+    val safe = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
+    return padding(start = inset, end = inset, bottom = (fromScreen - safe).coerceAtLeast(0.dp))
+}
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -608,6 +648,15 @@ object AppIcons {
         moveTo(18f, 6f); lineTo(6f, 18f)
     }
 
+    /** The filled location arrow, tilted right like the sharing button on the map. */
+    val LocationArrow: ImageVector = ImageVector.Builder("LocationArrow", 24.dp, 24.dp, 24f, 24f).apply {
+        group(rotate = 25f, pivotX = 12f, pivotY = 12f) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 2.5f); lineTo(19.5f, 20.5f); lineTo(12f, 16.5f); lineTo(4.5f, 20.5f); close()
+            }
+        }
+    }.build()
+
     val ChevronDown: ImageVector = stroke("ChevronDown") {
         moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
     }
@@ -761,7 +810,11 @@ object AppIcons {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InfoSheet(title: String, text: String, onDismiss: () -> Unit, points: List<String> = emptyList()) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // OK slides the sheet down, as a swipe would, and only then removes it.
+    val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { if (!sheet.isVisible) onDismiss() } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -772,7 +825,7 @@ fun InfoSheet(title: String, text: String, onDismiss: () -> Unit, points: List<S
                 }
             }
             Spacer(Modifier.heightIn(min = 4.dp))
-            PrimaryButton("OK", onDismiss)
+            PrimaryButton("OK", close)
         }
     }
 }

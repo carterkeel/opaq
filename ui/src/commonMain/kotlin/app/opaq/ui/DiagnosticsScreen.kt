@@ -34,12 +34,21 @@ fun DiagnosticsScreen(state: AppState, actions: Actions, onBack: () -> Unit) {
     LaunchedEffect(refresh, state.keepDiagnostics) { text = runCatching { actions.diagnosticsText() }.getOrDefault("") }
     val recent = remember(text) { text.lines().drop(3).filter { it.isNotBlank() }.takeLast(40).reversed() }
 
-    ScreenScaffold("Diagnostic logs", onBack) {
-        Caption(
-            "If sharing stops, this log can show why: the app or its service ending, permissions, battery saving, relays or pauses. " +
-                "It keeps events and times for 7 days. It never holds locations, keys, names or messages, and stays on this phone unless you send it.",
-            Gutter.padding(bottom = 8.dp),
+    var info by remember { mutableStateOf(false) }
+    if (info) {
+        InfoSheet(
+            title = "Diagnostic logs",
+            text = "If sharing stops, this log can show why: the app or its service ending, permissions, battery saving, relays or pauses.",
+            points = listOf(
+                "It keeps events and times for 7 days.",
+                "It never holds locations, keys, names or messages.",
+                "It stays on this phone unless you send it.",
+            ),
+            onDismiss = { info = false },
         )
+    }
+
+    ScreenScaffold("Diagnostic logs", onBack, onInfo = { info = true }) {
         SwitchRow("Keep diagnostic logs", if (state.keepDiagnostics) "On" else "Off. Turning it off deletes the log.", state.keepDiagnostics, AppIcons.Pulse) {
             actions.setKeepDiagnostics(it)
             refresh++
@@ -58,9 +67,9 @@ fun DiagnosticsScreen(state: AppState, actions: Actions, onBack: () -> Unit) {
                 shape = RoundedCornerShape(14.dp),
                 modifier = Gutter.fillMaxWidth().padding(bottom = 24.dp),
             ) {
-                Column(Modifier.padding(14.dp).horizontalScroll(rememberScrollState())) {
+                Column(Modifier.padding(14.dp)) {
                     recent.forEach { line ->
-                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, softWrap = false)
+                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 2.dp))
                     }
                 }
             }

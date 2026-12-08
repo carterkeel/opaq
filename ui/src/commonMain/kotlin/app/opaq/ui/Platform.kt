@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -180,6 +182,24 @@ expect fun regionUsesMiles(): Boolean
 
 /** Decodes a JPEG or PNG into an image Compose can draw, or null if it isn't a valid image. */
 expect fun decodeImage(bytes: ByteArray): ImageBitmap?
+
+/**
+ * Keeps the phone's edge back gesture off this element (Android 10+), so a slider near the screen's
+ * edge can be dragged there. Elsewhere it changes nothing.
+ */
+expect fun Modifier.keepClearOfBackGesture(): Modifier
+
+/**
+ * The bottom of the screen as a row of buttons pinned there sees it, all measured up from the
+ * screen's bottom edge. [corner]: how round the screen's bottom corners are (0 when square or not
+ * known). [covered]: what hides the app there, such as the keyboard or a three-button navigation
+ * bar. [reserved]: what buttons should stay above even though the app is drawn there, such as a
+ * gesture bar or the home indicator.
+ */
+class BottomEdge(val corner: Dp, val covered: Dp, val reserved: Dp)
+
+@Composable
+expect fun bottomEdge(): BottomEdge
 
 /** Handles the system back gesture or button while [enabled]. */
 @Composable

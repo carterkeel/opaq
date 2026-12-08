@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
@@ -78,16 +79,18 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -134,6 +137,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 
 @Composable
 fun rememberNow(): Long {
@@ -177,8 +182,8 @@ fun HomeScreen(
     var showCreate by remember { mutableStateOf(false) }
     var showCircles by remember { mutableStateOf(false) }
     // How far the circle menu is open, 0 (just the button) to 1 (the whole list). The button hides
-    // while the menu is out, and the buttons the menu covers pop away just before it reaches them and
-    // back just after it leaves them.
+    // while the menu is out, and the buttons to its right slide off the screen ahead of it and back
+    // once it has gone.
     // Eased at both ends, so it neither starts nor stops with a jolt.
     val circleGrow = remember { Animatable(0f) }
     LaunchedEffect(showCircles) {
@@ -187,22 +192,29 @@ fun HomeScreen(
             tween(if (showCircles) 340 else 280, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         )
     }
-    // The buttons the menu covered come back more slowly than the menu leaves: this follows the menu's
-    // growth down from where it was when it started to close, over a longer time.
-    val closeFade = remember { Animatable(0f) }
+    // The buttons the menu pushed away come back once it has nearly shrunk into its button: together,
+    // sliding in from the right, quick at first and easing gently into place, with no overshoot.
+    // Until then they wait where they are; the menu's own edge still keeps them clear of it
+    // (slideAway). Reopening part way just holds them until the menu catches up, so they never jump.
+    val slideBack = remember { Animatable(0f) }
     LaunchedEffect(showCircles) {
         if (!showCircles) {
-            closeFade.snapTo(circleGrow.value)
-            closeFade.animateTo(0f, tween(700, easing = CubicBezierEasing(0.3f, 0f, 0.3f, 1f)))
+            slideBack.snapTo(maxOf(circleGrow.value, slideBack.value))
+            snapshotFlow { circleGrow.value }.first { it <= SLIDE_BACK_AT }
+            slideBack.animateTo(0f, tween(360, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
         }
     }
-    val fadeLevel = { if (showCircles) circleGrow.value else maxOf(circleGrow.value, closeFade.value) }
+    val slideLevel = { if (showCircles) maxOf(circleGrow.value, slideBack.value) else slideBack.value }
+    // Off the screen (even partly), the buttons can't be tapped and screen readers skip them.
+    val buttonsAway by remember { derivedStateOf { slideLevel() > 0f } }
     // Where the circle button is, and the map's box, both on the whole screen, to grow the menu from.
     var circleButton by remember { mutableStateOf(Rect.Zero) }
-    // Where the buttons the menu can cover are (on the whole screen), and how tall the open menu is,
-    // to pop each one away just before the menu's edge reaches it.
+    // Where the buttons the menu can cover are, and the far edge of the bar they slide out past (all
+    // on the whole screen), so they can slide out of the menu's way.
     var toggleBounds by remember { mutableStateOf(Rect.Zero) }
     var settingsBounds by remember { mutableStateOf(Rect.Zero) }
+    var barBounds by remember { mutableStateOf(Rect.Zero) }
+    // How tall the open circle menu is, so it can push the people sheet down out of its way.
     var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
@@ -216,6 +228,16 @@ fun HomeScreen(
         var focusSeq by remember { mutableIntStateOf(0) }
         // People in one spot, tapped on the map (#146), and where their faces are on the map.
         var together by remember { mutableStateOf<Pair<List<String>, DpRect>?>(null) }
+        // How far down the list of a tapped stack reaches, so the people sheet can make way for it.
+        val groupReach = remember { GroupReach() }
+        // How much the sheet makes way for it: eased in as it pops up, and the sheet glides back up
+        // to where it was once it closes, a little slower than the list shrinks away.
+        val groupRoom = remember { Animatable(0f) }
+        val groupOpen = together != null
+        LaunchedEffect(groupOpen) {
+            if (groupOpen) groupRoom.animateTo(1f, spring(stiffness = Spring.StiffnessMediumLow))
+            else groupRoom.animateTo(0f, tween(320, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+        }
         val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
         // Each circle's list starts at its top, rather than being lined up with the last one's rows.
         val peopleListState = remember(circle.id) { LazyListState() }
@@ -260,7 +282,7 @@ fun HomeScreen(
             val insetRight = bars.getRight(density, layoutDirection).toFloat()
             // Sheet top positions (y from the top of the screen): handle only, a third of the screen, full.
             val topGap = insetTop + with(density) { 76.dp.toPx() }
-            val collapsedY = fullH - insetBottom - with(density) { 92.dp.toPx() }
+            val collapsedY = fullH - insetBottom - with(density) { 96.dp.toPx() }
             val defaultY = fullH * (2f / 3f)
             val anchors = remember(fullH, topGap, collapsedY) { listOf(topGap, defaultY, collapsedY) }
             val landscape = usesSidePanel(maxWidth, maxHeight)
@@ -386,6 +408,7 @@ fun HomeScreen(
                 onProfile = { together = null; openProfile(it) },
                 personMenu = personMenu,
                 onDismiss = { together = null },
+                reach = groupReach,
             )
 
             // A soft fade behind the status bar keeps the clock, signal and battery readable over the map.
@@ -408,13 +431,11 @@ fun HomeScreen(
             val menuWidthPx = with(density) {
                 minOf(maxWidth.toPx() - 2 * menuLeft, (if (landscape) 340.dp else 420.dp).toPx()).coerceAtLeast(280.dp.toPx())
             }
-            // The menu's edge is drawn from circleGrow, so a button is covered once circleGrow passes the
-            // value that brings the edge to it. Each fades over the stretch just before that, so the
-            // nearest button fades first and the farthest last, and they come back in the opposite order.
-            val growToToggle = coverGrow(toggleBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
-            val growToSettings = coverGrow(settingsBounds, circleButton, menuWidthPx, menuHeightPx.toFloat(), needsHeight = false)
-            val toggleAt by rememberUpdatedState(growToToggle)
-            val settingsAt by rememberUpdatedState(growToSettings)
+            // The sharing and settings buttons slide out past the bar's far edge as the menu opens, in
+            // step with it (the same eased curve, read while drawing, so each frame is just a redraw),
+            // and never let its edge catch up with them; see slideAway.
+            val slideGap = with(density) { 8.dp.toPx() }
+            val menuW by rememberUpdatedState(menuWidthPx)
 
             // Floating controls over the map.
             Row(
@@ -423,6 +444,10 @@ fun HomeScreen(
                     .windowInsetsPadding(bars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     // In landscape, stay over the map, clear of the people panel.
                     .padding(end = if (landscape) with(density) { (panelShown - insetEnd).coerceAtLeast(0f).toDp() } else 0.dp)
+                    // The buttons that slide away disappear at this edge (the screen's, or the side
+                    // panel's in landscape) rather than going over the panel.
+                    .onGloballyPositioned { barBounds = it.boundsInRoot() }
+                    .clipToBounds()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -432,11 +457,12 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 3.dp,
                     modifier = Modifier
+                        .height(MAP_BUTTON_SIZE)
                         .onGloballyPositioned { circleButton = it.boundsInRoot() }
                         // The menu takes its place while it's out (it starts and ends looking just like it).
                         .graphicsLayer { alpha = if (showCircles || circleGrow.value > 0f || circleGrow.isRunning) 0f else 1f },
                 ) {
-                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(MAP_BUTTON_SIZE).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(circle.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(AppIcons.ChevronDown, contentDescription = "Switch circle")
                     }
@@ -446,11 +472,12 @@ fun HomeScreen(
                 // tap resumes those circles rather than pausing everything.
                 val sharingCircles = state.circles.filter { it.confirmed }
                 val allCirclesPaused = sharingCircles.isNotEmpty() && sharingCircles.all { it.paused }
-                // Fading as the circle menu's edge nears them, and back as it leaves them.
+                // Sliding off ahead of the circle menu, and back once it has gone.
                 Box(
                     Modifier
                         .onGloballyPositioned { toggleBounds = it.boundsInRoot() }
-                        .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), toggleAt) },
+                        .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
+                        .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) {
                 SharingToggle(state.sharing && !allCirclesPaused) {
                     if (state.sharing && allCirclesPaused) {
@@ -471,7 +498,8 @@ fun HomeScreen(
                 Box(
                     Modifier
                         .onGloballyPositioned { settingsBounds = it.boundsInRoot() }
-                        .graphicsLayer { alpha = fadeBeforeMenu(fadeLevel(), settingsAt) },
+                        .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, settingsBounds, circleButton, menuW, barBounds, slideGap, rtl) }
+                        .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) { MapButton(AppIcons.Settings, "Settings", onSettings) }
             }
 
@@ -530,7 +558,7 @@ fun HomeScreen(
                             shadowElevation = 3.dp,
                             modifier = Modifier.alpha(hiddenFraction),
                         ) {
-                            Row(Modifier.height(44.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.height(MAP_BUTTON_SIZE).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(AppIcons.People, contentDescription = "Show people")
                                 Spacer(Modifier.width(6.dp))
                                 Text("${circle.members.size}", style = MaterialTheme.typography.titleSmall)
@@ -541,7 +569,7 @@ fun HomeScreen(
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    color = mapCreditColor(state.darkMap),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .offset { IntOffset((gap + insetStart).roundToInt(), -(insetBottom + with(density) { 4.dp.toPx() }).roundToInt()) },
@@ -570,7 +598,7 @@ fun HomeScreen(
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(4.dp).height(36.dp)) {}
                         }
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                            SearchBar(circle.members.size, peopleSearch, Modifier.padding(top = 4.dp, bottom = 8.dp))
+                            SearchBar(circle.members.size, peopleSearch, Modifier.padding(top = 4.dp, bottom = SEARCH_GAP))
                             people { pubkey -> if (pubkey == me) centerOnMe() else if (!flyTo(pubkey)) openProfile(pubkey) }
                         }
                     }
@@ -586,26 +614,49 @@ fun HomeScreen(
                     )
                 }
             } else {
-            // The map credits ride just above the sheet, and fade out as it nears the top.
-            val gap = with(density) { 16.dp.toPx() }
+            // The map credits ride just above the sheet, centred between the side insets, and fade out as it nears the top.
+            // While the circle menu is out, the people sheet is pushed down to just below the menu's
+            // bottom edge (as drawn, so it moves with the menu, frame by frame, on the same curve) when
+            // the menu would otherwise cover its top rows; closing, it rises back with the menu. Only
+            // what's drawn moves: sheetY, the sheet's own place, stays put.
+            val menuGap = with(density) { 12.dp.toPx() }
+            // The same goes for the list of a tapped stack of people (#146): only when it would cover the
+            // sheet, the sheet slides down to just below it as it pops up, and back up as it closes.
+            val shownSheetY = {
+                val b = circleButton
+                val g = circleGrow.value.coerceIn(0f, 1f)
+                val forMenu = if (b == Rect.Zero || menuHeightPx <= 0 || g <= 0f) sheetY else {
+                    val menuBottom = b.top - mapOrigin.y + b.height + g * (menuHeightPx - b.height).coerceAtLeast(0f)
+                    maxOf(sheetY, menuBottom + menuGap)
+                }
+                val r = groupReach
+                val rg = groupRoom.value.coerceIn(0f, 1f)
+                if (r.bottom <= 0f || rg <= 0f) forMenu else {
+                    val clear = maxOf(sheetY, r.bottom + menuGap)
+                    maxOf(forMenu, sheetY + (clear - sheetY) * rg)
+                }
+            }
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center,
+                color = mapCreditColor(state.darkMap),
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset { IntOffset((gap + insetLeft).roundToInt(), (sheetY - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .align(Alignment.TopCenter)
+                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .padding(horizontal = 16.dp)
                     .alpha(floatAlpha),
             )
 
             // The people sheet.
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                // Concentric with the search bar: its ends sit PEOPLE_GUTTER in from the top and sides.
+                shape = RoundedCornerShape(topStart = PEOPLE_SHEET_RADIUS, topEnd = PEOPLE_SHEET_RADIUS),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier
-                    .offset { IntOffset(0, sheetY.roundToInt()) }
+                    .offset { IntOffset(0, shownSheetY().roundToInt()) }
                     .fillMaxWidth()
                     .height(with(density) { (fullH - topGap).toDp() }),
             ) {
@@ -623,11 +674,12 @@ fun HomeScreen(
                                 settle(0f, if (abs(sheetY - defaultY) < 2f) topGap else defaultY)
                             },
                     ) {
-                        Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+                        // The handle sits in the gap above the search bar, which is as tall as the gap at its sides.
+                        Box(Modifier.fillMaxWidth().height(PEOPLE_GUTTER), contentAlignment = Alignment.Center) {
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(36.dp).height(4.dp)) {}
                         }
                         // Searching opens the sheet all the way, so the results sit above the keyboard.
-                        SearchBar(circle.members.size, peopleSearch, Modifier.padding(bottom = 8.dp), onFocus = { settle(0f, topGap) })
+                        SearchBar(circle.members.size, peopleSearch, Modifier.padding(bottom = SEARCH_GAP), onFocus = { settle(0f, topGap) })
                     }
                     people { pubkey ->
                         if (pubkey == me) {
@@ -764,7 +816,7 @@ private fun SharingToggle(sharing: Boolean, onToggle: () -> Unit) {
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 3.dp,
-        modifier = Modifier.height(44.dp).semantics { contentDescription = label },
+        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = label },
     ) {
         Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             SharingIcon(sharing, content, Modifier.size(22.dp))
@@ -806,7 +858,7 @@ private fun SharingIcon(sharing: Boolean, color: Color, modifier: Modifier) {
 
 @Composable
 private fun MapButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.size(44.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.size(MAP_BUTTON_SIZE)) {
         Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp)) }
     }
 }
@@ -851,6 +903,7 @@ private fun PeopleList(
     val shown = circle.members.sortedBy { if (it.pubkey == me) 0 else 1 }.let { all ->
         if (filter == null) all else all.filter { matchesSearch(avatarFor(state, it.pubkey, me, it.name).name, it.pubkey == me, filter) }
     }
+    Box(Modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item(key = "banners") {
             // Never quite empty: a list whose first item has no height counts as scrolled down by
@@ -940,8 +993,11 @@ private fun PeopleList(
                     }
                     .fillMaxWidth()
                     .personPress(enabled = m.pubkey != me, onClick = { onPerson(m.pubkey) }, onLongPress = { menuAt = it })
-                    // The info button's circle ends 24 dp from the edge, like the face starts.
-                    .padding(start = 24.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    // The face starts PEOPLE_GUTTER in, like the search bar. The info button is 48 dp with its
+                    // 24 dp icon centred, and the icon's circle (stroke included) is 20 dp across, so its edge is
+                    // 12 + 2 dp in from the button's: ending the row 14 dp short of the gutter puts it on the
+                    // bar's edge too.
+                    .padding(start = PEOPLE_GUTTER, end = PEOPLE_GUTTER - 14.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (m.pubkey != me) personMenu(m.pubkey, menuAt) { menuAt = null }
@@ -981,6 +1037,22 @@ private fun PeopleList(
             }
         }
         item { Spacer(Modifier.height(96.dp)) }
+    }
+    // Rows scrolling up under the search bar fade out there rather than being cut off by a hard
+    // edge, like the fades at the screen's bottom and the circle menu's. It grows in over the
+    // first few pixels of scrolling, read while drawing, so scrolling stays just a redraw.
+    val listGround = MaterialTheme.colorScheme.surface
+    Box(
+        Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(LIST_TOP_FADE)
+            .graphicsLayer {
+                alpha = if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / LIST_TOP_FADE.toPx()).coerceIn(0f, 1f)
+            }
+            .background(Brush.verticalGradient(listOf(listGround, listGround.copy(alpha = 0.85f), listGround.copy(alpha = 0f)))),
+    )
     }
     }
 }
@@ -1066,7 +1138,7 @@ private fun CircleMenu(
             Column(Modifier.width(width).onSizeChanged { onHeight(it.height) }) {
                 // The button it grew from, in the same place: name, and the arrow turning up.
                 Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Close", onClick = onDismiss)) {
-                    Row(Modifier.height(CIRCLE_BUTTON_HEIGHT).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(MAP_BUTTON_SIZE).padding(start = 16.dp, end = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(AppIcons.ChevronDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = 180f * grow.value })
                     }
@@ -1151,33 +1223,51 @@ private fun CircleMenu(
 }
 
 /**
- * How far the circle menu has to grow ([0, 1], as drawn by [Reveal]) for its edge to reach [target],
- * a button somewhere on the screen: right of the circle button by its left side, and below it by its
- * top when [needsHeight]. Over 1 (never reached) while the target or the menu isn't known yet.
+ * How far (in px, signed: right, or left in RTL) to move [target], a button in the map's top bar, while
+ * it is [level] of the way out and the circle menu growing out of [from] is [grow] open. It moves in
+ * proportion to [level], from its place to just past the [bar]'s far edge (plus [gap], for the
+ * shadow); opening, [level] is the menu's own growth, so both start, ease and stop together.
+ * Whatever [level] is, it stays [gap] ahead of the menu's edge (as drawn by [Reveal]), so the menu never
+ * covers it, whatever the screen's width.
  */
-private fun coverGrow(target: Rect, from: Rect, menuWidth: Float, menuHeight: Float, needsHeight: Boolean): Float {
-    if (target == Rect.Zero || from == Rect.Zero) return 2f
-    val bw = from.width
-    val bh = from.height
-    val gx = if (menuWidth > bw) (target.left - from.left - bw) / (menuWidth - bw) else 2f
-    if (!needsHeight) return if (target.left > from.left + menuWidth) 2f else gx.coerceAtLeast(0f)
-    if (menuHeight <= bh) return 2f
-    val gy = (target.top - from.top - bh) / (menuHeight - bh)
-    if (target.left > from.left + menuWidth || target.top > from.top + menuHeight) return 2f
-    return maxOf(gx, gy).coerceAtLeast(0f)
+private fun slideAway(level: Float, grow: Float, target: Rect, from: Rect, menuWidth: Float, bar: Rect, gap: Float, rtl: Boolean): Float {
+    if (target == Rect.Zero || bar == Rect.Zero) return 0f
+    // Measured from the button's near side to the bar's far side, mirrored in RTL.
+    val distance = (if (rtl) target.right - bar.left else bar.right - target.left).coerceAtLeast(0f) + gap
+    val g = grow.coerceIn(0f, 1f)
+    val ahead = if (from == Rect.Zero || g <= 0f) 0f else {
+        val edge = from.width + g * (menuWidth - from.width).coerceAtLeast(0f)
+        (if (rtl) target.right - (from.right - edge) else (from.left + edge) - target.left) + gap
+    }
+    val shift = maxOf(distance * level.coerceIn(0f, 1f), ahead.coerceAtMost(distance))
+    return if (rtl) -shift else shift
 }
 
-/** How much of a button shows while the menu is [grow] open and its edge reaches the button at [reachedAt]: it fades over the last [FADE_SPAN] of growth before that. */
-private fun fadeBeforeMenu(grow: Float, reachedAt: Float): Float = (1f - (grow - (reachedAt - FADE_SPAN)) / FADE_SPAN).coerceIn(0f, 1f)
+/** How far closed the circle menu is (its growth) when the buttons it pushed away start to come back. */
+private const val SLIDE_BACK_AT = 0.3f
 
-private const val FADE_SPAN = 0.35f
+/** The gap between the search bar and the people list below it. */
+private val SEARCH_GAP = 8.dp
+
+/** How tall the soft fade is where the people list scrolls under the search bar: just the gap, no further. */
+private val LIST_TOP_FADE = SEARCH_GAP
+
+/** Lets nothing inside be tapped or read out: for buttons slid off the screen. */
+private fun Modifier.untouchable(): Modifier = this
+    .clearAndSetSemantics { }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
 
 /**
- * The circle button's height, and the menu's top that replaces it. Fixed, because a tappable
- * surface is made at least 48 dp tall: a shorter row would sit lower in the button than in the
- * menu, and jump as one replaced the other.
+ * The height of every button in the map's top bar: the circle button, the sharing toggle and
+ * settings, so they line up. The circle menu's top row uses it too, so the menu starts and ends
+ * looking just like the button. Each button's surface is sized to it directly: a tappable surface
+ * still gets a 48 dp touch target, but that extra space is invisible and doesn't shift the content.
  */
-private val CIRCLE_BUTTON_HEIGHT = 48.dp
+private val MAP_BUTTON_SIZE = 44.dp
 
 /** The part of the circle menu shown while it grows: [width] by [height] from its top start corner. */
 private class Reveal(private val width: Float, private val height: Float, private val radius: Float, private val rtl: Boolean) : androidx.compose.ui.graphics.Shape {
