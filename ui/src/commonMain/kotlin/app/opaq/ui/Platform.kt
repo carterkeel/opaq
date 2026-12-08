@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -177,6 +178,12 @@ expect fun regionUsesMiles(): Boolean
 
 /** Decodes a JPEG or PNG into an image Compose can draw, or null if it isn't a valid image. */
 expect fun decodeImage(bytes: ByteArray): ImageBitmap?
+
+/**
+ * Keeps the phone's edge back gesture off this element (Android 10+), so a slider near the screen's
+ * edge can be dragged there. Elsewhere it changes nothing.
+ */
+expect fun Modifier.keepClearOfBackGesture(): Modifier
 
 /** Handles the system back gesture or button while [enabled]. */
 @Composable

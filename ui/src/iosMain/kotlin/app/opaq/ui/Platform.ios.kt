@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,6 +48,8 @@ actual fun decodeImage(bytes: ByteArray): ImageBitmap? =
     } catch (_: Throwable) {
         null
     }
+
+actual fun Modifier.keepClearOfBackGesture(): Modifier = this
 
 /** iOS has no system back button; back navigation is the on-screen back arrow (swipe-back may come later). */
 @Composable
