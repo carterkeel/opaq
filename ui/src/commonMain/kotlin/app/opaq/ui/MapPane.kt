@@ -376,6 +376,7 @@ fun MapPane(
             painters = faceIcons.toMap(),
             keyOf = ::faceKey,
             camera = { mapState.cameraPosition },
+            world = { (512.0 * kotlin.math.exp(mapState.cameraPosition.zoom * ln(2.0))).toFloat() },
             project = { m, anchor -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m, anchor) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
             hits = hits,
             modifier = Modifier.fillMaxSize(),

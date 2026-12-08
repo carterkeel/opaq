@@ -45,6 +45,10 @@ internal class PinGroup(val members: List<MapMarker>, val offsets: List<Offset>,
     val grouped: Boolean get() = members.size > 1
     val key: String = members.joinToString(",") { it.id }
     val ids: List<String> get() = members.map { it.id }
+
+    /** The group's middle, as a spot to put everyone in it on one copy of the world by. */
+    val anchor: MapMarker = if (members.size == 1) members[0]
+    else members[0].copy(lat = members.sumOf { it.lat } / members.size, lon = members.sumOf { it.lon } / members.size)
 }
 
 /**
@@ -183,19 +187,24 @@ internal class PeopleAnimator {
     private var lastMs = -1L
     private var nowMs = 0L
     private var moving = false
+    private var world = 0f
     private val tips = HashMap<PinGroup, Offset?>()
 
     /**
      * Advances to [nowMs] for [groups]; [project] puts a person's spot on screen (dp), on the same
-     * copy of the world as the second person given (their group's first). Returns whether anything
-     * is still moving.
+     * copy of the world as the second spot given (their group's middle). Returns whether anything
+     * is still moving. [world] is how wide the world is drawn now (dp).
      */
-    fun frame(groups: List<PinGroup>, project: (MapMarker, MapMarker) -> Offset?, nowMs: Long): Boolean {
+    fun frame(groups: List<PinGroup>, project: (MapMarker, MapMarker) -> Offset?, nowMs: Long, world: Float = 0f): Boolean {
         this.nowMs = nowMs
+        this.world = world
         tips.clear()
         fun tip(g: PinGroup): Offset? = tips.getOrPut(g) {
             var x = 0f; var y = 0f
-            for (m in g.members) { val p = project(m, g.members[0]) ?: return@getOrPut null; x += p.x; y += p.y }
+            // Everyone on the copy of the world the group's middle is on, so the whole group only
+            // ever changes copy at once, when its middle is half a world from the map's centre.
+            val anchor = g.anchor
+            for (m in g.members) { val p = project(m, anchor) ?: return@getOrPut null; x += p.x; y += p.y }
             Offset(x / g.members.size, y / g.members.size)
         }
         fun target(g: PinGroup, i: Int, out: FloatArray): Boolean {
@@ -273,7 +282,14 @@ internal class PeopleAnimator {
                 val moved = p.group.key != g.key || p.group.offsets[p.index] != g.offsets[i] || p.group.radii[p.index] != g.radii[i] ||
                     p.group.grouped != g.grouped
                 if (moved && target(p.group, p.index, old) && target(g, i, new)) {
-                    for (k in 0 until VALUES) p.e[k] += old[k] - new[k]
+                    for (k in 0 until VALUES) {
+                        var d = old[k] - new[k]
+                        // Zoomed right out, the old and new group can be drawn on different copies of
+                        // the world (each goes on its first person's): the same spot a world apart.
+                        // Only the real move is glided, so nobody flies across the screen.
+                        if ((k == FX || k == TX) && world > 0f) d -= world * kotlin.math.round(d / world)
+                        p.e[k] += d
+                    }
                 }
                 if (p.leftAt >= 0) {
                     // Back before it had gone: grow again from the size it had shrunk to.
@@ -469,6 +485,8 @@ internal fun PeopleLayer(
     keyOf: (MapMarker) -> String,
     camera: () -> Any?,
     project: (MapMarker, MapMarker) -> DpOffset?,
+    /** How wide the world is drawn now, in dp (one copy of it). */
+    world: () -> Float,
     hits: FaceHits,
     modifier: Modifier = Modifier,
 ) {
@@ -487,7 +505,7 @@ internal fun PeopleLayer(
     Canvas(modifier) {
         frames.longValue
         camera()
-        val busy = animator.frame(groups, { m, anchor -> project(m, anchor)?.let { Offset(it.x.value, it.y.value) } }, clock.elapsedNow().inWholeMilliseconds)
+        val busy = animator.frame(groups, { m, anchor -> project(m, anchor)?.let { Offset(it.x.value, it.y.value) } }, clock.elapsedNow().inWholeMilliseconds, world())
         with(animator) { drawPins(painters, keyOf, hits) }
         awake.value = busy
     }

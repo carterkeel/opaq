@@ -66,7 +66,7 @@ object Grouping {
      * Where ([lat], [lon]) is drawn on a flat (untilted, unrotated) map at [zoom], in dp from where
      * ([centerLat], [centerLon]) is drawn: on the copy of the world nearest the centre, so someone
      * stays put on the map however far it's panned, even off screen or across the date line.
-     * Everyone in a group goes on the copy its first person ([anchorLat], [anchorLon]) is on, so
+     * Everyone in a group goes on the copy its middle ([anchorLat], [anchorLon]) is on, so
      * a group spread over a wide area (zoomed right out) is never torn between two copies when
      * the line half a world from the centre runs through it.
      */
