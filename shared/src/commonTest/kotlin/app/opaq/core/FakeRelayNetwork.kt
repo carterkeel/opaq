@@ -94,7 +94,7 @@ class FakeRelayNetwork(private val clock: () -> Long) {
             relays = urls
             this.limited = limited
             everConnected += urls + limited.keys
-            _status.value = urls.associateWith { if (online) RelayStatus.CONNECTED else RelayStatus.DISCONNECTED }
+            _status.value = (urls + limited.keys).associateWith { if (online) RelayStatus.CONNECTED else RelayStatus.DISCONNECTED }
         }
 
         /** Every relay this client was ever pointed at, own or limited. */
