@@ -847,8 +847,6 @@ fun SettingsSectionScreen(
                         AppIcons.Battery,
                     ) { actions.setSleepWhileStill(it) }
                 }
-                // Asleep while still, Opaq isn't using location, so the pill goes away by itself: no need to explain hiding it.
-                if (!state.sleepWhileStill) platform.sharingHint?.let { hint -> Box(Gutter.padding(top = 8.dp, bottom = 8.dp)) { hint() } }
                 AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     Column {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)

@@ -2,19 +2,13 @@ package app.opaq.ios
 
 import app.opaq.ui.AppIcons
 import app.opaq.ui.BiometricResult
-import app.opaq.ui.PillSwipeHint
 import app.opaq.ui.PlatformBridge
 import app.opaq.ui.SettingItem
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import platform.CoreLocation.kCLAuthorizationStatusAuthorizedAlways
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -104,21 +98,13 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
         get() = "${OpaqIos.appVersion()} on iOS ${platform.UIKit.UIDevice.currentDevice.systemVersion}, ${platform.UIKit.UIDevice.currentDevice.model}"
 
     // iOS has no persistent notification: it shows location use at the top of the screen. On
-    // iPhones with a Dynamic Island that's a blue pill, which can be swiped away once location
-    // access is Always (IosLocationService.wantsSession); Settings → Sharing shows how.
+    // iPhones with a Dynamic Island that's a blue pill, which the background session keeps there
+    // while sharing (IosLocationService.wantsSession); only a phone asleep while still drops it.
     override val supportsSleepWhileStill: Boolean get() = true
 
     override val sharingIndicatorText: String
-        get() = if (hasDynamicIsland()) "While you're sharing, a blue pill shows at the top of the screen. Settings → Sharing shows how to hide it"
+        get() = if (hasDynamicIsland()) "While you're sharing, a blue pill shows at the top of the screen. It goes away while your phone sleeps (Settings → Sharing → Sleep while still)"
         else "While you're sharing, iOS shows the location arrow at the top of the screen"
-
-    override val sharingHint: @Composable () -> Unit = {
-        val authorization by location.authorization.collectAsState()
-        val island = remember { hasDynamicIsland() }
-        // With Always access iOS shows no pill at all (showsBackgroundLocationIndicator is off and
-        // there's no background session), so there's nothing to hide: only While Using gets the card.
-        if (island && authorization != kCLAuthorizationStatusAuthorizedAlways) PillSwipeHint(needsAlways = true)
-    }
 
     /**
      * Whether this iPhone has a Dynamic Island: its safe area at the top (or the side, turned) is
