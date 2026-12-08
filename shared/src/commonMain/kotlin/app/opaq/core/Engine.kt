@@ -16,6 +16,7 @@ import app.opaq.core.model.THEME_LIGHT
 import app.opaq.core.model.THEME_MIDNIGHT
 import app.opaq.core.model.THEME_SYSTEM
 import app.opaq.core.model.Circle
+import app.opaq.core.model.canInvite
 import app.opaq.core.model.Contact
 import app.opaq.core.model.Invite
 import app.opaq.core.model.LocationPrecision
@@ -646,13 +647,13 @@ class Engine(
         return circle
     }
 
-    /** The admin and managers can invite and approve people. */
-    fun canInvite(circle: Circle): Boolean = !circle.stale && (circle.adminPubkey == myPubkey || myPubkey in circle.managers)
+    /** Everyone in a circle can invite people, and approves the joins their own invites bring in. */
+    fun canInvite(circle: Circle): Boolean = circle.canInvite(myPubkey)
 
     /**
      * Creates an invite link, signed so none of it can be changed on the way, valid for [hours]
      * (1 by default). It works once, or for up to [Invite.MAX_USES] people if [multiUse]; whoever
-     * made it still approves every join. Only the admin and managers can invite.
+     * made it still approves every join. Anyone in the circle can invite.
      */
     suspend fun createInvite(circleId: String, hours: Int = 1, multiUse: Boolean = false): String {
         checkReady()
@@ -660,7 +661,7 @@ class Engine(
         require(hours in 1..24) { "Invites last 1 to 24 hours" }
         val s = state.value
         val circle = s.circles.first { it.id == circleId }
-        require(canInvite(circle)) { "Only the circle admin and managers can invite" }
+        require(canInvite(circle)) { "You can't invite people to this circle right now" }
         val secret = PlatformCrypto.randomBytes(16).toHex()
         val expires = now() + hours * 3600L
         val data = InviteLinks.signed(identity, InviteData(k = myPubkey, n = s.myName, r = s.relays, c = circleId, cn = circle.name, s = secret, e = expires))
@@ -890,17 +891,6 @@ class Engine(
         rotate(circle, circle.members.filterNot { it.pubkey == pubkey }, removed = pubkey)
     }
 
-    /** Lets a member invite and approve people (admin only). */
-    suspend fun setManager(circleId: String, pubkey: String, manager: Boolean) {
-        requireAuthorized()
-        val circle = state.value.circles.firstOrNull { it.id == circleId } ?: return
-        require(circle.adminPubkey == myPubkey) { "Only the circle admin can choose managers" }
-        require(circle.members.any { it.pubkey == pubkey } && pubkey != myPubkey)
-        val updated = circle.copy(managers = if (manager) (circle.managers + pubkey).distinct() else circle.managers - pubkey)
-        update { s -> s.copy(circles = s.circles.map { if (it.id == circleId) updated else it }) }
-        sendRoster(updated, updated.members.map { it.pubkey })
-    }
-
     /** Hands the admin role to another member, so the old admin can leave (admin only). */
     suspend fun transferAdmin(circleId: String, pubkey: String) {
         requireAuthorized()
@@ -910,7 +900,6 @@ class Engine(
         val name = circle.members.first { it.pubkey == pubkey }.name
         val updated = circle.copy(
             adminPubkey = pubkey,
-            managers = circle.managers - pubkey,
             history = (circle.history + MembershipEvent(MembershipChange.NEW_ADMIN, pubkey, name, by = myPubkey, at = now())).takeLast(HISTORY_SIZE),
         )
         update { s -> s.copy(circles = s.circles.map { if (it.id == circleId) updated else it }) }
@@ -1003,7 +992,6 @@ class Engine(
             epoch = c.epoch + epochStep,
             adminPubkey = newAdmin,
             members = members,
-            managers = c.managers.filter { m -> m != newAdmin && members.any { it.pubkey == m } },
             previousKeyHex = dayKey(c, d)?.toHex(),
             previousKeyDay = if (c.version >= 2) d else null,
             previousEpoch = c.epoch,
@@ -1060,11 +1048,11 @@ class Engine(
     }
 
     private fun rosterOf(c: Circle): RosterCircle =
-        if (c.version < 2) RosterCircle(c.id, c.name, c.keyHex, c.epoch, c.adminPubkey, c.members, c.managers)
+        if (c.version < 2) RosterCircle(c.id, c.name, c.keyHex, c.epoch, c.adminPubkey, c.members)
         else {
             // If the clock went back past the key's first day, send that day's key rather than crash.
             val d = maxOf(today(), c.keyDay)
-            RosterCircle(c.id, c.name, dayKey(c, d)!!.toHex(), c.epoch, c.adminPubkey, c.members, c.managers, v = 2, day = d, ctl = c.ctlKeyHex)
+            RosterCircle(c.id, c.name, dayKey(c, d)!!.toHex(), c.epoch, c.adminPubkey, c.members, v = 2, day = d, ctl = c.ctlKeyHex)
         }
 
     /**
@@ -1897,15 +1885,15 @@ class Engine(
         val sameEpochKey = existing != null && rc.epoch == existing.epoch &&
             (if (rc.v >= 2) rc.ctl == existing.ctlKeyHex else rc.key == existing.keyHex)
         val trusted = when {
-            // The admin can do anything: add people, rotate keys, change managers, hand over the role.
-            // Within an epoch, only a roster at least as new as the last one: an old roster (say, the
-            // one that made someone a manager) can't be passed on again to undo a later change.
+            // The admin can do anything: add people, rotate keys, hand over the role. Within an epoch,
+            // only a roster at least as new as the last one: an old roster can't be passed on again
+            // to undo a later change.
             existing != null && from == existing.adminPubkey ->
                 rc.epoch > existing.epoch || (rc.epoch == existing.epoch && ts >= existing.adminRosterTs)
-            // Managers can only add people under the current key.
-            existing != null && from in existing.managers -> sameEpochKey && rc.admin == existing.adminPubkey
+            // Any other member can only add people under the current key (they approve their own invites).
+            existing != null && existing.members.any { it.pubkey == from } -> sameEpochKey && rc.admin == existing.adminPubkey
             existing != null -> false
-            // Joining: the roster must come from whoever invited us (the admin or a manager).
+            // Joining: the roster must come from whoever invited us.
             pending != null -> from == pending.inviterPubkey
             else -> false
         }
@@ -1913,9 +1901,9 @@ class Engine(
         val fromAdmin = existing == null || from == existing.adminPubkey
         val newEpoch = existing == null || rc.epoch > existing.epoch
         // Within one key, rosters only add people (removal always rotates the key), so merge them.
-        // That way an admin and a manager approving people at the same moment don't drop anyone.
+        // That way two members approving people at the same moment don't drop anyone.
         val members = if (!newEpoch && existing != null) (existing.members + rc.members).distinctBy { it.pubkey } else rc.members
-        // A manager's roster can't take the circle past the limit: every roster the admin sent
+        // A member's roster can't take the circle past the limit: every roster the admin sent
         // afterwards would then be too big for anyone's phone to accept (#205).
         if (!fromAdmin && members.size > MAX_MEMBERS) return
         if (members.none { it.pubkey == myPubkey }) {
@@ -1937,11 +1925,10 @@ class Engine(
         }
         val base = existing ?: Circle(id = rc.id, name = rc.name, keyHex = rc.key, epoch = rc.epoch, adminPubkey = rc.admin, members = members)
         val circle = base.copy(
-            // Only the admin names the circle; managers can only add people (#206).
+            // Only the admin names the circle; other members can only add people (#206).
             name = if (fromAdmin) rc.name else base.name,
             members = members,
             adminPubkey = if (fromAdmin) rc.admin else base.adminPubkey,
-            managers = if (fromAdmin) rc.managers else base.managers,
             version = if (newEpoch) rc.v else base.version,
             keyHex = if (newEpoch) rc.key else base.keyHex,
             keyDay = if (newEpoch) rc.day else base.keyDay,

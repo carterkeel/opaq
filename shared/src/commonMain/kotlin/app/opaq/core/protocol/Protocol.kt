@@ -87,7 +87,6 @@ data class RosterCircle(
     val epoch: Int,
     val admin: String,
     val members: List<Member>,
-    val managers: List<String> = emptyList(),
     /** Circle protocol version (see [CircleCrypto]). */
     val v: Int = 1,
     /** v2: UTC day number [key] belongs to. */

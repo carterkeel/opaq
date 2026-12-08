@@ -137,6 +137,9 @@ data class MemberProfile(
     val updated: Long,
 )
 
+/** Everyone in a circle can invite people, unless their phone knows the circle's key was replaced. */
+fun Circle.canInvite(pubkey: String): Boolean = !stale && members.any { it.pubkey == pubkey }
+
 @Serializable
 data class Circle(
     val id: String,
@@ -145,8 +148,6 @@ data class Circle(
     val epoch: Int,
     val adminPubkey: String,
     val members: List<Member>,
-    /** Members the admin allowed to invite and approve people. Only the admin removes or rotates keys. */
-    val managers: List<String> = emptyList(),
     /** Previous key, accepted for a short overlap after a rotation. */
     val previousKeyHex: String? = null,
     val previousEpoch: Int? = null,
@@ -177,7 +178,7 @@ data class Circle(
     /** v2 member: the admin said this epoch is over, or a newer one exists. Publishing stops. */
     val stale: Boolean = false,
     val rosterRequestedAt: Long = 0,
-    /** v2 admin or manager: members who haven't confirmed the newest roster yet. */
+    /** v2, whoever sent the newest roster: members who haven't confirmed it yet. */
     val pendingAcks: List<PendingAck> = emptyList(),
     /** Who joined and left, and when; newest last. Kept on this phone only. */
     val history: List<MembershipEvent> = emptyList(),

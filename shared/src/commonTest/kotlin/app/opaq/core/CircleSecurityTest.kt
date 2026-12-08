@@ -300,6 +300,25 @@ class CircleSecurityTest {
     }
 
     @Test
+    fun anyMemberCanInviteAndApprove() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
+        val id = circleWith(a, b)
+        assertTrue(b.engine.canInvite(b.circle(id)!!))
+        c.engine.acceptInvite(InviteLinks.decode(b.engine.createInvite(id))!!, scannedInPerson = true)
+        sync(a, b, c)
+        assertTrue(a.engine.state.value.joinRequests.isEmpty(), "the request goes to whoever invited")
+        b.engine.approve(b.engine.state.value.joinRequests.single().id)
+        sync(a, b, c)
+        c.engine.confirmCircle(id)
+        sync(a, b, c)
+        listOf(a, b, c).forEach { p -> assertTrue(p.circle(id)!!.members.any { it.pubkey == c.me }, "everyone has Cal") }
+        assertEquals(a.me, c.circle(id)!!.adminPubkey, "Ana is still the admin")
+        c.engine.publishLocation(loc(43.3))
+        net.flush()
+        assertEquals(43.3, a.locationOf(id, c.me)!!.lat)
+    }
+
+    @Test
     fun relaysDontSeePermanentKeysOnceJoined() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben")
         val id = circleWith(a, b)
@@ -308,14 +327,14 @@ class CircleSecurityTest {
             val filters = p.client.subs.values.flatten()
             assertFalse(filters.any { p.me in it.tagP }, "no subscription names the permanent key")
         }
-        // Messages after the join (a role change and its acknowledgement) go to inbox tags, never to a public key.
+        // Messages after the join (a handover and its acknowledgement) go to inbox tags, never to a public key.
         val before = net.published.size
-        a.engine.setManager(id, b.me, true)
+        a.engine.transferAdmin(id, b.me)
         sync(a, b)
         val later = net.published.drop(before).filter { it.kind == Kinds.SEALED_DIRECT }
         assertTrue(later.size >= 2)
         assertTrue(later.none { it.tag("p") == a.me || it.tag("p") == b.me })
-        assertTrue(b.me in a.circle(id)!!.managers && b.me in b.circle(id)!!.managers)
+        assertTrue(a.circle(id)!!.adminPubkey == b.me && b.circle(id)!!.adminPubkey == b.me)
     }
 
     @Test
@@ -785,10 +804,10 @@ class CircleSecurityTest {
         to.engine.housekeeping()
     }
 
-    private fun rosterOf(c: Circle, managers: List<String> = c.managers, day: Long = CircleCrypto.day(clock)) =
+    private fun rosterOf(c: Circle, day: Long = CircleCrypto.day(clock)) =
         app.opaq.core.protocol.RosterCircle(
             c.id, c.name, CircleCrypto.keyForDay(c.keyHex.hexToBytes(), c.keyDay, c.id, c.epoch, day)!!.toHex(), c.epoch,
-            c.adminPubkey, c.members, managers, v = 2, day = day, ctl = c.ctlKeyHex,
+            c.adminPubkey, c.members, v = 2, day = day, ctl = c.ctlKeyHex,
         )
 
     @Test
@@ -809,17 +828,14 @@ class CircleSecurityTest {
     fun anOldRosterCantBePassedOnToUndoALaterChange() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
         val id = circleWith(a, b, c)
-        a.engine.setManager(id, b.me, true)
-        sync(a, b, c)
-        assertTrue(b.me in c.circle(id)!!.managers)
-        val asManager = a.circle(id)!!
+        val before = a.circle(id)!!
         val then = clock
         clock += 60
-        a.engine.setManager(id, b.me, false)
+        a.engine.transferAdmin(id, b.me)
         sync(a, b, c)
-        assertFalse(b.me in c.circle(id)!!.managers)
-        deliver(a, c, id, app.opaq.core.protocol.Roster2Body(a.me, then, rosterOf(asManager)))
-        assertFalse(b.me in c.circle(id)!!.managers, "the roster that made Ben a manager can't be replayed")
+        assertEquals(b.me, c.circle(id)!!.adminPubkey)
+        deliver(a, c, id, app.opaq.core.protocol.Roster2Body(a.me, then, rosterOf(before)))
+        assertEquals(b.me, c.circle(id)!!.adminPubkey, "the roster from before the handover can't be replayed")
     }
 
     @Test
