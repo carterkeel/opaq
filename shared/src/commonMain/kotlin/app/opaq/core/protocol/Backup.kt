@@ -22,6 +22,8 @@ import kotlinx.serialization.json.Json
 data class BackupData(
     val v: Int = 1,
     val identitySecretHex: String,
+    /** The ML-KEM-768 key's 64-byte seed (hex). Missing in older backups and from iPhones before iOS 26; a new one is made then. */
+    val kemSeedHex: String? = null,
     val myName: String,
     val myColor: Int? = null,
     val myPhoto: String? = null,
@@ -71,6 +73,7 @@ object Backups {
 
     fun fromState(s: AppState): BackupData = BackupData(
         identitySecretHex = s.identitySecretHex,
+        kemSeedHex = s.kemSeedHex,
         myName = s.myName,
         myColor = s.myColor,
         myPhoto = s.myPhoto,
@@ -91,6 +94,7 @@ object Backups {
     /** Fresh app state from a backup. Sharing starts paused so nothing goes out before you check. */
     fun toState(b: BackupData): AppState = AppState(
         identitySecretHex = b.identitySecretHex,
+        kemSeedHex = b.kemSeedHex?.takeIf { it.length == 128 && it.all { c -> c in "0123456789abcdef" } },
         myName = b.myName,
         myColor = b.myColor,
         myPhoto = b.myPhoto,

@@ -2,10 +2,14 @@ package app.opaq.core
 
 import app.opaq.core.crypto.KeyPair
 import app.opaq.core.crypto.Keys
+import app.opaq.core.crypto.MlKem
+import app.opaq.core.crypto.MlKemSizes
 import app.opaq.core.crypto.PlatformCrypto
 import app.opaq.core.crypto.constantTimeEquals
 import app.opaq.core.crypto.fromBase64
+import app.opaq.core.crypto.fromBase64Url
 import app.opaq.core.crypto.hexToBytes
+import app.opaq.core.crypto.toBase64Url
 import app.opaq.core.crypto.toHex
 import app.opaq.core.model.RELAY_DEFAULTS_CHANGES
 import app.opaq.core.model.DEFAULT_RELAYS
@@ -125,6 +129,11 @@ class Engine(
     private val elapsed: () -> Long = now,
     /** Where location history is kept; null keeps none (as in most tests). */
     historyFiles: HistoryFiles? = null,
+    /**
+     * Whether this phone can use ML-KEM ([MlKem.available]: false on iOS before 26). Tests turn it off
+     * to stand in for such a phone.
+     */
+    private val kemSupported: () -> Boolean = { MlKem.available },
     /**
      * Debug builds only: relays to use instead of the saved ones (and any an invite asks for), such
      * as a relay on this machine (tools/test-relay.sh), so test devices never touch public relays.
@@ -277,6 +286,7 @@ class Engine(
     suspend fun housekeeping() {
         if (_recovery.value != null) return
         if (state.value.consentAt == 0L) update { it.copy(consentAt = now()) }
+        ensureKemKey()
         endTimedPauses()
         pruneExpired()
         advanceRatchets()
@@ -643,8 +653,58 @@ class Engine(
     // -----------------------------------------------------------------------------------------
 
     /** Creates a circle on protocol v2: ratcheting location key, control key, own publisher keys. */
+    // -----------------------------------------------------------------------------------------
+    // Post-quantum keys (ML-KEM-768)
+    //
+    // Every phone that can (Android, iOS 26+) has an ML-KEM key and puts its public half in its
+    // signed profile and join requests. Sealed DMs to anyone whose key is known use the hybrid seal
+    // (DirectMessages), so circle keys sent in rosters can't be read later with a quantum computer.
+    // -----------------------------------------------------------------------------------------
+
+    /** Makes this phone's ML-KEM key if it can and has none yet (new install, older backup, iOS updated to 26). */
+    private suspend fun ensureKemKey() {
+        if (!kemSupported() || state.value.kemSeedHex != null) return
+        val seed = PlatformCrypto.randomBytes(MlKemSizes.SEED).toHex()
+        // A changed profile is republished to every circle, carrying the new key.
+        update { if (it.kemSeedHex != null) it else it.copy(kemSeedHex = seed, profileChangedAt = maxOf(now(), it.profileChangedAt + 1), profilePublishedAt = 0) }
+    }
+
+    private fun kemSeed(): ByteArray? = state.value.kemSeedHex?.takeIf { kemSupported() }?.hexToBytes()
+
+    private var kemPublicCache: Pair<String, String>? = null
+
+    /** This phone's ML-KEM public key (base64url), as published in profiles and join requests. */
+    private fun myKemPublic(): String? {
+        val seed = state.value.kemSeedHex?.takeIf { kemSupported() } ?: return null
+        kemPublicCache?.let { (forSeed, pub) -> if (forSeed == seed) return pub }
+        val pub = runCatching { MlKem.publicKey(seed.hexToBytes()).toBase64Url() }.getOrNull() ?: return null
+        kemPublicCache = seed to pub
+        return pub
+    }
+
+    /** A received ML-KEM public key, if it's well-formed. */
+    private fun validKem(kem: String?): String? =
+        kem?.takeIf { k -> runCatching { k.fromBase64Url().size == MlKemSizes.PUBLIC_KEY }.getOrDefault(false) }
+
+    /** [pubkey]'s ML-KEM public key, if known and this phone can encapsulate to it. */
+    private fun kemOf(pubkey: String): ByteArray? =
+        if (!kemSupported()) null else state.value.kemKeys[pubkey]?.let { runCatching { it.fromBase64Url() }.getOrNull() }
+
+    private suspend fun rememberKem(pubkey: String, kem: String?) {
+        val k = validKem(kem) ?: return
+        update { if (it.kemKeys[pubkey] == k) it else it.copy(kemKeys = it.kemKeys + (pubkey to k)) }
+    }
+
+    /** Admin: this epoch's key may have gone out without the hybrid seal (see [Circle.classicalKeyOut]). */
+    private suspend fun markClassicalKeyOut(circleId: String) =
+        update { s -> s.copy(circles = s.circles.map { if (it.id == circleId && !it.classicalKeyOut) it.copy(classicalKeyOut = true) else it }) }
+
+    /** Admin: every member's ML-KEM key is known, so a new key can go to all of them with the hybrid seal. */
+    private fun everyoneHasKem(c: Circle): Boolean = kemSupported() && c.members.all { it.pubkey == myPubkey || kemOf(it.pubkey) != null }
+
     suspend fun createCircle(name: String): Circle {
         checkReady()
+        ensureKemKey()
         val t = now()
         val circle = Circle(
             id = CircleCrypto.newId(),
@@ -658,6 +718,7 @@ class Engine(
             ctlKeyHex = CircleCrypto.newKey(),
             rotatedAt = t,
             heartbeatAt = t,
+            classicalKeyOut = false,
             history = listOf(MembershipEvent(MembershipChange.CREATED, myPubkey, state.value.myName, at = t)),
         )
         update { it.copy(circles = it.circles + circle, lastCircleId = circle.id) }
@@ -819,6 +880,7 @@ class Engine(
         if (keepRelays && extra.isNotEmpty()) requireAuthorized() // changing relays needs the PIN
         if (scannedInPerson || codesMatch) setVerified(invite.k, true)
         if (keepRelays && extra.isNotEmpty()) applyRelays(state.value.relays + extra)
+        ensureKemKey() // the request carries our ML-KEM key, so the roster can use the hybrid seal
         val inbox = if (invite.v >= 2) InviteLinks.inbox(invite.s) else null
         update {
             it.copy(
@@ -829,8 +891,11 @@ class Engine(
         }
         applyRelayScopes()
         refreshSubscriptions()
-        val body = JoinRequestBody(myPubkey, now(), invite.c, invite.s, state.value.myName)
-        pool.publish(DirectMessages.seal(identity, invite.k, body, now(), inbox ?: invite.k), alsoTo = if (keepRelays) emptyList() else extra)
+        val body = JoinRequestBody(myPubkey, now(), invite.c, invite.s, state.value.myName, kem = myKemPublic())
+        // Sealed with the invite secret too, which only travels in the link: recording the request
+        // and breaking secp256k1 later doesn't open it.
+        val secret = if (invite.v >= 2) invite.s.hexToBytes() else null
+        pool.publish(DirectMessages.seal(identity, invite.k, body, now(), inbox ?: invite.k, inviteSecret = secret), alsoTo = if (keepRelays) emptyList() else extra)
     }
 
     /** Clears the message about a join that was turned away. */
@@ -872,7 +937,10 @@ class Engine(
         if (circle.members.none { it.pubkey == req.pubkey } && circle.members.size >= MAX_MEMBERS) {
             throw IllegalStateException("This circle is full ($MAX_MEMBERS people)")
         }
-        val updated = circle.copy(
+        rememberKem(req.pubkey, req.kem)
+        // Someone whose ML-KEM key we don't know gets this key with the classical seal only.
+        if (circle.adminPubkey == myPubkey && kemOf(req.pubkey) == null) markClassicalKeyOut(circle.id)
+        val updated = (state.value.circles.firstOrNull { it.id == circle.id } ?: circle).copy(
             members = circle.members.filterNot { it.pubkey == req.pubkey } + Member(req.pubkey, req.name),
             history = (circle.history + MembershipEvent(MembershipChange.JOINED, req.pubkey, req.name, by = myPubkey, at = now())).takeLast(HISTORY_SIZE),
         )
@@ -895,7 +963,7 @@ class Engine(
     suspend fun deny(requestId: String) {
         val req = state.value.joinRequests.firstOrNull { it.id == requestId } ?: return
         update { s -> s.copy(joinRequests = s.joinRequests.filterNot { it.id == requestId }) }
-        sendRefusal(req.circleId, req.pubkey, req.secret, JoinRefusedBody.DENIED)
+        sendRefusal(req.circleId, req.pubkey, req.secret, JoinRefusedBody.DENIED, kem = req.kem)
     }
 
     /** Removes a member and gives the circle a fresh key so they can't read anything new. */
@@ -1022,6 +1090,8 @@ class Engine(
             heartbeatPublishedAt = 0,
             stale = false,
             pendingAcks = emptyList(),
+            // sendRoster below marks it again if anyone gets the new key without the hybrid seal.
+            classicalKeyOut = false,
             history = (c.history + c.members.filter { m -> members.none { it.pubkey == m.pubkey } && m.pubkey != newAdmin }
                 .map { MembershipEvent(MembershipChange.LEFT, it.pubkey, it.name, by = signer.publicHex, at = t) }).takeLast(HISTORY_SIZE),
         )
@@ -1062,8 +1132,9 @@ class Engine(
 
     /** Seals [body] to [recipient] once per inbox they might be listening on. */
     private suspend fun sendDirect(c: Circle, recipient: String, body: Body, extraInboxes: List<String> = emptyList(), signer: KeyPair = identity) {
+        val kem = kemOf(recipient)
         inboxesFor(c, recipient, extraInboxes).forEach { inbox ->
-            pool.publish(DirectMessages.seal(signer, recipient, body, now(), inbox))
+            pool.publish(DirectMessages.seal(signer, recipient, body, now(), inbox, recipientKem = kem))
         }
     }
 
@@ -1084,6 +1155,7 @@ class Engine(
         val rc = rosterOf(c)
         val body = if (c.version < 2) RosterBody(signer.publicHex, t, rc) else Roster2Body(signer.publicHex, t, rc)
         val targets = recipients.filter { it != signer.publicHex && it != myPubkey }.distinct()
+        if (targets.any { kemOf(it) == null }) markClassicalKeyOut(c.id)
         val current = state.value.circles.firstOrNull { it.id == c.id }
         // Keep reaching a joiner on their invite inbox when resending.
         fun extraFor(m: String) = (extraInboxes[m].orEmpty() + current?.pendingAcks?.firstOrNull { it.pubkey == m }?.extraInboxes.orEmpty()).distinct()
@@ -1175,6 +1247,10 @@ class Engine(
             val current = state.value.circles.firstOrNull { it.id == c.id } ?: return@forEach
             when {
                 current.version < 2 -> rotate(current, current.members)
+                // The current key may have gone out with the classical seal, and now everyone can get
+                // a new one with the hybrid seal: rotate, so the circle is quantum-safe from here on.
+                current.classicalKeyOut && current.members.size > 1 && everyoneHasKem(current) &&
+                    t - current.rotatedAt >= PQ_ROTATE_MIN_SECONDS -> rotate(current, current.members)
                 t - current.rotatedAt >= ROTATE_EVERY_SECONDS && current.members.size > 1 -> rotate(current, current.members)
                 CircleCrypto.day(current.heartbeatPublishedAt) != CircleCrypto.day(t) || t - current.heartbeatPublishedAt >= HEARTBEAT_EVERY_SECONDS ->
                     publishHeartbeat(current)
@@ -1263,6 +1339,8 @@ class Engine(
             val s = _state.value
             val next = s.copy(
                 identitySecretHex = fresh.secret.toHex(),
+                // A new ML-KEM key too: the old one may have been copied with the old identity.
+                kemSeedHex = if (kemSupported()) PlatformCrypto.randomBytes(MlKemSizes.SEED).toHex() else null,
                 invites = emptyList(),
                 joinRequests = emptyList(),
                 pendingJoins = emptyList(),
@@ -1721,6 +1799,7 @@ class Engine(
         if (target.v2) {
             if (body.pub != event.pubkey) return
         } else if (CircleCrypto.profilePublisher(target.key, body.from, target.epoch).publicHex != event.pubkey) return
+        rememberKem(body.from, body.kem)
         // Only a JPEG, the one format either app sends, reaches the image decoder (#212).
         val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS && isJpeg(it) }
         update { s ->
@@ -1759,12 +1838,12 @@ class Engine(
         val s = state.value
         val t = now()
         if (circle.version < 2) {
-            val body = ProfileBody(myPubkey, maxOf(s.profileChangedAt, 1), s.myName, s.myColor, s.myPhoto)
+            val body = ProfileBody(myPubkey, maxOf(s.profileChangedAt, 1), s.myName, s.myColor, s.myPhoto, kem = myKemPublic())
             pool.publish(CircleCrypto.sealProfile(identity, circle.keyHex.hexToBytes(), circle.epoch, body, t))
         } else {
             val ctl = circle.ctlKeyHex ?: return
             val publisher = CircleCrypto.memberProfilePublisher(identity.secret, circle.id, circle.epoch)
-            val body = ProfileBody(myPubkey, maxOf(s.profileChangedAt, 1), s.myName, s.myColor, s.myPhoto, pub = publisher.publicHex)
+            val body = ProfileBody(myPubkey, maxOf(s.profileChangedAt, 1), s.myName, s.myColor, s.myPhoto, pub = publisher.publicHex, kem = myKemPublic())
             pool.publish(CircleCrypto.sealProfileV2(identity, ctl.hexToBytes(), circle.epoch, body, publisher, t))
         }
     }
@@ -1781,7 +1860,7 @@ class Engine(
 
     private suspend fun handleDirect(event: Event) {
         val ref = inboxIndex[event.tag("p") ?: return] ?: return
-        val body = DirectMessages.open(identity, event) ?: return
+        val body = DirectMessages.open(identity, event, kemSeed(), ref.inviteSecret?.hexToBytes()) ?: return
         // An invite's own inbox only ever carries join requests to whoever made the invite, and
         // anyone holding the link can write to it: nothing else is read from it there.
         val allowed = ref.inviteSecret == null || body is JoinRequestBody || !INVITE_INBOX_JOIN_REQUESTS_ONLY
@@ -1816,6 +1895,7 @@ class Engine(
             val joinedAt = existing.history.lastOrNull { it.change == MembershipChange.JOINED && it.pubkey == body.from }?.at ?: 0
             val recent = existing.pendingAcks.firstOrNull { it.pubkey == body.from && it.epoch == existing.epoch }
             if (body.ts > joinedAt && canInvite(existing) && (recent == null || now() - recent.lastSentAt >= 600)) {
+                rememberKem(body.from, body.kem)
                 val inbox = if (invite.v >= 2) InviteLinks.inbox(invite.secret) else body.from
                 sendRoster(existing, listOf(body.from), extraInboxes = mapOf(body.from to listOf(inbox)))
             }
@@ -1834,7 +1914,7 @@ class Engine(
                 else -> null
             }
             if (refusal != null) return@update st
-            val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, cleanName(body.name), now(), secret = inv.secret.takeIf { inv.v >= 2 })
+            val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, cleanName(body.name), now(), secret = inv.secret.takeIf { inv.v >= 2 }, kem = validKem(body.kem))
             val usedBy = inv.usedBy + body.from
             st.copy(
                 joinRequests = st.joinRequests + req,
@@ -1842,7 +1922,7 @@ class Engine(
             )
         }
         refusal?.let { reason ->
-            if (refusalAllowed(body.from)) sendRefusal(invite.circleId, body.from, invite.secret.takeIf { invite.v >= 2 }, reason)
+            if (refusalAllowed(body.from)) sendRefusal(invite.circleId, body.from, invite.secret.takeIf { invite.v >= 2 }, reason, kem = body.kem)
         }
     }
 
@@ -1865,10 +1945,11 @@ class Engine(
     private val rosterResentAt = HashMap<String, Long>()
 
     /** Tells [to] their request to join [circleId] can't go ahead, on the invite's inbox (v2) or their key (v1). */
-    private suspend fun sendRefusal(circleId: String, to: String, secret: String?, reason: String) {
+    private suspend fun sendRefusal(circleId: String, to: String, secret: String?, reason: String, kem: String? = null) {
         val inbox = secret?.let { InviteLinks.inbox(it) }
         val body = JoinRefusedBody(myPubkey, now(), circleId, to = to, invite = inbox ?: "", reason = reason)
-        pool.publish(DirectMessages.seal(identity, to, body, now(), inbox ?: to))
+        val recipientKem = validKem(kem)?.takeIf { kemSupported() }?.fromBase64Url()
+        pool.publish(DirectMessages.seal(identity, to, body, now(), inbox ?: to, recipientKem = recipientKem))
     }
 
     /** Our request to join was turned away: stop waiting and say why. */
@@ -1975,6 +2056,9 @@ class Engine(
             // Joining: nothing is shared until the user has seen who's in the circle.
             confirmed = if (existing == null) false else base.confirmed,
             heartbeatAt = if (fromAdmin && rc.admin == from) maxOf(if (newEpoch) 0 else base.heartbeatAt, minOf(ts, now())) else base.heartbeatAt,
+            // Admin: someone else let in a person whose ML-KEM key we don't know yet, so they may have
+            // been sent the key with the classical seal.
+            classicalKeyOut = base.classicalKeyOut || (base.adminPubkey == myPubkey && joined.any { kemOf(it.pubkey) == null }),
         )
         update { st ->
             val memberKeys = members.map { it.pubkey }.toSet()
@@ -2147,6 +2231,8 @@ class Engine(
             s.copy(
                 invites = s.invites.filter { it.expiresAt > t - 24 * 3600 },
                 pendingJoins = s.pendingJoins.filter { it.sentAt > t - 7 * 24 * 3600 },
+                // Only keep ML-KEM keys of people in our circles.
+                kemKeys = s.kemKeys.filterKeys { k -> s.circles.any { c -> c.members.any { it.pubkey == k } } },
                 circles = s.circles.map { c ->
                     var n = c
                     if (n.previousValidUntil != null && n.previousValidUntil!! < t) {
@@ -2213,6 +2299,8 @@ class Engine(
 
         /** v2 circles get a fresh random key this often, so a stolen key stops working. */
         const val ROTATE_EVERY_SECONDS = 7 * 24 * 3600L
+        /** Shortest gap between rotations made only to move a circle onto the hybrid seal. */
+        const val PQ_ROTATE_MIN_SECONDS = 600L
 
         const val HEARTBEAT_EVERY_SECONDS = 6 * 3600L
 

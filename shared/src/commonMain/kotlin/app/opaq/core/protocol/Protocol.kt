@@ -1,7 +1,10 @@
 package app.opaq.core.protocol
 
+import app.opaq.core.crypto.Hkdf
 import app.opaq.core.crypto.KeyPair
 import app.opaq.core.crypto.Keys
+import app.opaq.core.crypto.MlKem
+import app.opaq.core.crypto.MlKemSizes
 import app.opaq.core.crypto.Nip44
 import app.opaq.core.crypto.PlatformCrypto
 import app.opaq.core.crypto.fromBase64Url
@@ -52,7 +55,15 @@ data class LocationBody(
 
 @Serializable
 @SerialName("join_req")
-data class JoinRequestBody(override val from: String, override val ts: Long, val circle: String, val secret: String, val name: String) : Body()
+data class JoinRequestBody(
+    override val from: String,
+    override val ts: Long,
+    val circle: String,
+    val secret: String,
+    val name: String,
+    /** The joiner's ML-KEM-768 public key (base64url), so the roster can reach them with the hybrid seal. */
+    val kem: String? = null,
+) : Body()
 
 /**
  * The inviter's answer to a join request that can't go ahead, so the joiner isn't left waiting.
@@ -137,6 +148,11 @@ data class ProfileBody(
     val photo: String? = null,
     /** v2: the outer event's public key, which only the sender can derive (see [LocationBody.pub]). */
     val pub: String? = null,
+    /**
+     * The sender's ML-KEM-768 public key (base64url), signed with the rest of the profile. Rosters and
+     * other sealed DMs to them use the hybrid seal ([DirectMessages]) once it's known.
+     */
+    val kem: String? = null,
 ) : Body()
 
 @Serializable
@@ -219,14 +235,43 @@ object Envelopes {
 object DirectMessages {
     private const val EXPIRY_SECONDS = 7 * 24 * 3600L
 
+    /** Marks a hybrid sealed DM's content: `q3:<base64url header>:<NIP-44 payload>`. */
+    internal const val HYBRID_PREFIX = "q3:"
+    private const val FLAG_KEM = 1
+    private const val FLAG_INVITE = 2
+    private val HYBRID_SALT = "opaq-dm-v3".encodeToByteArray()
+
     /**
      * Encrypts [body] to [recipientPubkey]. [inbox] is the `p` tag relays see: the recipient's public
      * key for v1 circles, or a rotating inbox tag ([CircleCrypto.inbox]) that hides who receives it.
+     *
+     * With [recipientKem] (their ML-KEM-768 public key) or [inviteSecret], the message uses the hybrid
+     * seal: the NIP-44 key comes from the secp256k1 ECDH secret together with an ML-KEM shared secret
+     * and/or the invite secret (which only travels in the link), so recording it now and breaking
+     * secp256k1 later isn't enough to read it. Without either it's plain NIP-44, as before, for
+     * phones that can't do ML-KEM (iOS before 26).
      */
-    fun seal(identity: KeyPair, recipientPubkey: String, body: Body, now: Long, inbox: String = recipientPubkey): Event {
+    fun seal(
+        identity: KeyPair,
+        recipientPubkey: String,
+        body: Body,
+        now: Long,
+        inbox: String = recipientPubkey,
+        recipientKem: ByteArray? = null,
+        inviteSecret: ByteArray? = null,
+    ): Event {
         val throwaway = KeyPair.generate()
-        val conv = Nip44.conversationKey(throwaway.secret, recipientPubkey.hexToBytes())
-        val content = Nip44.encrypt(Envelopes.seal(identity, body), conv)
+        val recipient = recipientPubkey.hexToBytes()
+        val sealed = Envelopes.seal(identity, body)
+        val content = if (recipientKem == null && inviteSecret == null) {
+            Nip44.encrypt(sealed, Nip44.conversationKey(throwaway.secret, recipient))
+        } else {
+            val kem = recipientKem?.let { MlKem.encapsulate(it) }
+            val flags = (if (kem != null) FLAG_KEM else 0) or (if (inviteSecret != null) FLAG_INVITE else 0)
+            val header = byteArrayOf(flags.toByte()) + (kem?.ciphertext ?: ByteArray(0))
+            val conv = hybridKey(Keys.sharedX(throwaway.secret, recipient), throwaway.publicKey, recipient, flags, recipientKem, kem?.ciphertext, kem?.sharedSecret, inviteSecret)
+            HYBRID_PREFIX + header.toBase64Url() + ":" + Nip44.encrypt(sealed, conv)
+        }
         // Blur the timestamp slightly so relays can't line it up exactly with other activity. The
         // expiration is counted from the blurred time, so it can't be used to undo the blur.
         val jitter = (PlatformCrypto.randomBytes(2).let { ((it[0].toInt() and 0xff) shl 8) or (it[1].toInt() and 0xff) } % 900)
@@ -235,15 +280,60 @@ object DirectMessages {
         return Event.create(throwaway, Kinds.SEALED_DIRECT, tags, content, createdAt)
     }
 
-    /** Opens a sealed message addressed to [identity]. The caller decides which inbox tags it listens on. */
-    fun open(identity: KeyPair, event: Event): Body? = try {
+    /**
+     * Opens a sealed message addressed to [identity]. The caller decides which inbox tags it listens on.
+     * A hybrid message needs [kemSeed] (this phone's ML-KEM seed) if it was sealed to our ML-KEM key,
+     * and [inviteSecret] if it was sealed with an invite's secret; without them it doesn't open.
+     */
+    fun open(identity: KeyPair, event: Event, kemSeed: ByteArray? = null, inviteSecret: ByteArray? = null): Body? = try {
         if (event.kind != Kinds.SEALED_DIRECT) null
-        else {
+        else if (!event.content.startsWith(HYBRID_PREFIX)) {
             val conv = Nip44.conversationKey(identity.secret, event.pubkey.hexToBytes())
             Envelopes.open(Nip44.decrypt(event.content, conv))
+        } else {
+            val rest = event.content.substring(HYBRID_PREFIX.length)
+            val split = rest.indexOf(':')
+            val header = rest.substring(0, split).fromBase64Url()
+            val payload = rest.substring(split + 1)
+            val flags = header[0].toInt() and 0xff
+            require(flags in 1..3) { "unknown hybrid flags" }
+            val usesKem = flags and FLAG_KEM != 0
+            val usesInvite = flags and FLAG_INVITE != 0
+            require(header.size == 1 + (if (usesKem) MlKemSizes.CIPHERTEXT else 0)) { "bad hybrid header" }
+            val ct = if (usesKem) header.copyOfRange(1, header.size) else null
+            val seed = if (usesKem) requireNotNull(kemSeed) { "no ML-KEM key" } else null
+            val secret = if (usesInvite) requireNotNull(inviteSecret) { "no invite secret" } else null
+            val ss = if (ct != null && seed != null) MlKem.decapsulate(seed, ct) else null
+            val conv = hybridKey(
+                Keys.sharedX(identity.secret, event.pubkey.hexToBytes()), event.pubkey.hexToBytes(), identity.publicKey,
+                flags, seed?.let { MlKem.publicKey(it) }, ct, ss, secret,
+            )
+            Envelopes.open(Nip44.decrypt(payload, conv))
         }
     } catch (_: Throwable) {
         null
+    }
+
+    /**
+     * The hybrid seal's NIP-44 conversation key: HKDF-SHA256 over every shared secret (ECDH, ML-KEM,
+     * invite secret), bound to the message's flags, both secp256k1 keys, the recipient's ML-KEM key
+     * and the ciphertext. Breaking it needs all of its secrets, so it's never weaker than plain NIP-44.
+     */
+    private fun hybridKey(
+        ecdhX: ByteArray,
+        senderPub: ByteArray,
+        recipientPub: ByteArray,
+        flags: Int,
+        recipientKem: ByteArray?,
+        kemCiphertext: ByteArray?,
+        kemSecret: ByteArray?,
+        inviteSecret: ByteArray?,
+    ): ByteArray {
+        val inviteKey = inviteSecret?.let { PlatformCrypto.hmacSha256(it, "qm-invite-dm".encodeToByteArray()) }
+        val ikm = ecdhX + (kemSecret ?: ByteArray(0)) + (inviteKey ?: ByteArray(0))
+        val info = "opaq-dm-v3|".encodeToByteArray() + byteArrayOf(flags.toByte()) + senderPub + recipientPub +
+            (recipientKem?.let { PlatformCrypto.sha256(it) } ?: ByteArray(0)) + (kemCiphertext ?: ByteArray(0))
+        return Hkdf.expand(Hkdf.extract(HYBRID_SALT, ikm), info, 32)
     }
 }
 
