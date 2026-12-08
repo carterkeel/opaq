@@ -340,8 +340,9 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 }
             }
         }
-        // Back and Next (Save on the last step), side by side on the gutter.
-        Row(Gutter.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Back and Next (Save on the last step), side by side, the gap below them the same as at
+        // the sides and concentric with rounded screen corners.
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).bottomButtons(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (stepIndex > 0) TonalButton("Back", { back() }, Modifier.weight(1f))
             PrimaryButton(
                 when { !last -> "Next"; existing == null -> "Add place"; else -> "Save" },

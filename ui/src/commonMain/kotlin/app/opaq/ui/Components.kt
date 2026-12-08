@@ -11,6 +11,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.semantics.contentDescription
@@ -320,6 +323,28 @@ fun rememberHaptics(): Haptics {
 // -------------------------------------------------------------------------------------------------
 // Buttons, cards, text
 // -------------------------------------------------------------------------------------------------
+
+/** How tall a pill button is: 14 dp above and below a 20 dp line of text. */
+val BOTTOM_BUTTON_HEIGHT = 48.dp
+
+/**
+ * Places a row of buttons pinned to the bottom of a screen (one drawn inside the safe area, as
+ * every screen but home is): the same gap at the sides as below, measured from what you can see
+ * (above the keyboard or a three-button bar; a gesture bar or home indicator only pushes it up when
+ * it's taller than the gap). On a phone with rounded screen corners the gap grows until the pill's
+ * ends are concentric with them (gap = corner radius - half the button's height), never below the
+ * 24 dp gutter.
+ */
+@Composable
+fun Modifier.bottomButtons(): Modifier {
+    val edge = bottomEdge()
+    val density = LocalDensity.current
+    val inset = maxOf(24.dp, edge.corner - BOTTOM_BUTTON_HEIGHT / 2)
+    val fromScreen = maxOf(edge.covered + inset, edge.reserved)
+    // The screen is already padded up by the safe area; add only what's still missing.
+    val safe = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
+    return padding(start = inset, end = inset, bottom = (fromScreen - safe).coerceAtLeast(0.dp))
+}
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
