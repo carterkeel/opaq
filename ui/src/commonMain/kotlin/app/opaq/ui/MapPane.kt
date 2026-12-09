@@ -50,6 +50,8 @@ import kotlin.math.max
 import kotlin.math.ln
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.safeDrawing
@@ -659,7 +661,18 @@ internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
  */
 @Composable
 fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus: List<HistoryPoint>?, modifier: Modifier = Modifier, darkMap: Boolean = false, animate: Boolean = true, showStops: Boolean = true) {
-    var lines by remember(segments) { mutableStateOf(historyLines(segments, PathMap.EMPTY)) }
+    // The roads and water on screen, and the lines drawn from them. Both are worked out off the
+    // main thread, one at a time: a new day, reload or view cancels the drawing in progress (#271).
+    var pathMap by remember { mutableStateOf(PathMap.EMPTY) }
+    var lines by remember { mutableStateOf(NO_FEATURES) }
+    var linesFrom by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(segments, pathMap) {
+        // Another day: take the old one's path away now rather than leave it up while this one is drawn.
+        val from = segments.firstOrNull()?.start
+        if (from != linesFrom) lines = NO_FEATURES
+        lines = withContext(Dispatchers.Default) { historyLines(segments, pathMap) }
+        linesFrom = from
+    }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }
     val mapState = rememberMapState(baseStyle = MapStyle) {
         val lineSource = rememberGeoJsonSource(GeoJsonData.JsonString(lines))
@@ -680,8 +693,12 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
         )
     }
     val nightCover = rememberNightPaint(mapState, darkMap)
-    LaunchedEffect(mapState, points, focus) {
-        val frame = focus?.takeIf { it.isNotEmpty() } ?: points
+    // Framed when the day (its first point) or the tapped stretch changes, not on every reload as
+    // updates come in: that pulled the map back while someone was looking round it, and each move
+    // started the roads and the drawing all over again (#271).
+    val latestPoints by rememberUpdatedState(points)
+    LaunchedEffect(mapState, points.firstOrNull()?.t, focus) {
+        val frame = focus?.takeIf { it.isNotEmpty() } ?: latestPoints
         if (frame.isEmpty()) return@LaunchedEffect
         val minLat = frame.minOf { it.lat }; val maxLat = frame.maxOf { it.lat }
         val minLon = frame.minOf { it.lon }; val maxLon = frame.maxOf { it.lon }
@@ -695,7 +712,7 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
     }
     BoxWithConstraints(modifier) {
         val view = DpRect(0.dp, 0.dp, maxWidth, maxHeight)
-        LaunchedEffect(mapState, segments) {
+        LaunchedEffect(mapState) {
             snapshotFlow { mapState.isCameraMoving }.collectLatest { moving ->
                 if (moving) return@collectLatest
                 // Tiles for a new view arrive over a second or two, so look again as they do.
@@ -706,7 +723,7 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
                     val count = map.roads.size + map.water.size
                     if (count == seen) continue
                     seen = count
-                    lines = withContext(Dispatchers.Default) { historyLines(segments, map) }
+                    pathMap = map
                 }
             }
         }
@@ -790,38 +807,48 @@ private fun visiblePathMap(features: List<MapFeature>): PathMap {
     return PathMap(roads, water)
 }
 
-private fun historyLines(segments: List<HistorySegment>, map: PathMap): String = buildJsonObject {
-    put("type", "FeatureCollection")
-    putJsonArray("features") {
-        val recorded = ArrayList<Pair<List<GeoPoint>, String>>()
-        val estimated = ArrayList<List<GeoPoint>>()
-        segments.forEachIndexed { i, seg ->
-            if (!LocationHistory.moving(seg.activity)) return@forEachIndexed
-            // Start from where the previous stretch ended, so the path has no gaps, unless that was
-            // a pause (#156): then there's no knowing the way taken, so draw none. A long silence
-            // or a jump across water is left out or drawn as an estimate by HistoryPath.
-            val previous = segments.getOrNull(i - 1)
-            val before = previous?.takeIf { !it.paused }?.points?.lastOrNull()
-            // Still leave from the dot of the stop before, which is drawn where it was recorded.
-            val fromStop = before != null && !LocationHistory.moving(previous.activity)
-            HistoryPath.draw(listOfNotNull(before) + seg.points, seg.activity, map, pinFirst = fromStop).forEach { run ->
-                if (run.points.size < 2) return@forEach
-                if (run.kind == HistoryPath.Kind.ESTIMATED) estimated += run.points else recorded += run.points to activityColorHex(seg.activity)
-            }
-        }
-        // Estimates first, so the recorded path is drawn over them where they meet.
-        (estimated.map { it to ESTIMATE_COLOR_HEX } + recorded).forEach { (path, color) ->
-            addJsonObject {
-                put("type", "Feature")
-                putJsonObject("geometry") {
-                    put("type", "LineString")
-                    putJsonArray("coordinates") { path.forEach { p -> addJsonArray { add(p.lon); add(p.lat) } } }
-                }
-                putJsonObject("properties") { put("color", color) }
-            }
+private const val NO_FEATURES = """{"type":"FeatureCollection","features":[]}"""
+
+/**
+ * The drawn path as GeoJSON. Checks between stretches whether it's still wanted, so a drawing
+ * that a newer one replaces stops early rather than running on beside it (#271).
+ */
+private suspend fun historyLines(segments: List<HistorySegment>, map: PathMap): String {
+    val recorded = ArrayList<Pair<List<GeoPoint>, String>>()
+    val estimated = ArrayList<List<GeoPoint>>()
+    segments.forEachIndexed { i, seg ->
+        currentCoroutineContext().ensureActive()
+        if (!LocationHistory.moving(seg.activity)) return@forEachIndexed
+        // Start from where the previous stretch ended, so the path has no gaps, unless that was
+        // a pause (#156): then there's no knowing the way taken, so draw none. A long silence
+        // or a jump across water is left out or drawn as an estimate by HistoryPath.
+        val previous = segments.getOrNull(i - 1)
+        val before = previous?.takeIf { !it.paused }?.points?.lastOrNull()
+        // Still leave from the dot of the stop before, which is drawn where it was recorded.
+        val fromStop = before != null && !LocationHistory.moving(previous.activity)
+        HistoryPath.draw(listOfNotNull(before) + seg.points, seg.activity, map, pinFirst = fromStop).forEach { run ->
+            if (run.points.size < 2) return@forEach
+            if (run.kind == HistoryPath.Kind.ESTIMATED) estimated += run.points else recorded += run.points to activityColorHex(seg.activity)
         }
     }
-}.toString()
+    currentCoroutineContext().ensureActive()
+    return buildJsonObject {
+        put("type", "FeatureCollection")
+        putJsonArray("features") {
+            // Estimates first, so the recorded path is drawn over them where they meet.
+            (estimated.map { it to ESTIMATE_COLOR_HEX } + recorded).forEach { (path, color) ->
+                addJsonObject {
+                    put("type", "Feature")
+                    putJsonObject("geometry") {
+                        put("type", "LineString")
+                        putJsonArray("coordinates") { path.forEach { p -> addJsonArray { add(p.lon); add(p.lat) } } }
+                    }
+                    putJsonObject("properties") { put("color", color) }
+                }
+            }
+        }
+    }.toString()
+}
 
 private fun historyStops(segments: List<HistorySegment>): String = buildJsonObject {
     put("type", "FeatureCollection")
