@@ -71,4 +71,19 @@ class GroupingTest {
         val gap = (-104.99 + 122.42) / 360.0 * 512.0 * kotlin.math.exp(zoom * kotlin.math.ln(2.0))
         assertEquals(alone + gap, together, 1e-6)
     }
+
+    @Test
+    fun aSplitGroupsPointerJoinsFacesOnOneCopyOnly() {
+        // Zoomed right out (the world 860 dp wide), a group of three just split: two are still on
+        // the copy left of the screen, the third is now on the next copy over. Averaging all three
+        // put the shrinking pointer's tip over Turkey, with nobody there.
+        val world = 860f
+        assertEquals(listOf(0, 1), Grouping.onOneCopy(floatArrayOf(-300f, -280f, -300f + world + 25f), world))
+        // The odd one out first: still the two together.
+        assertEquals(listOf(1, 2), Grouping.onOneCopy(floatArrayOf(560f, -300f, -280f), world))
+        // All on one copy, however spread out: everyone.
+        assertEquals(listOf(0, 1, 2), Grouping.onOneCopy(floatArrayOf(-300f, 50f, 100f), world))
+        // World not known yet: everyone.
+        assertEquals(listOf(0, 1), Grouping.onOneCopy(floatArrayOf(0f, 2000f), 0f))
+    }
 }

@@ -342,8 +342,13 @@ internal class PeopleAnimator {
         // Each group's pointer, as a filled outline in dp.
         val neckShapes = ArrayList<NeckShape>()
         for ((_, neck) in necks) {
-            val members = neck.ids.mapNotNull { index[it] }
-            if (members.isEmpty()) continue
+            val present = neck.ids.mapNotNull { index[it] }
+            if (present.isEmpty()) continue
+            // A pointer shrinking away after its group split can have its people on different
+            // copies of the world (zoomed right out, each single goes on their own nearest copy):
+            // averaging across them put its tip half a world away, a grey wedge over empty map.
+            // It joins only the faces on one copy.
+            val members = Grouping.onOneCopy(FloatArray(present.size) { list[present[it]].now[TX] }, world).map { present[it] }
             val tipX = members.sumOf { list[it].now[TX].toDouble() }.toFloat() / members.size
             val tipY = members.sumOf { list[it].now[TY].toDouble() }.toFloat() / members.size
             val alpha = members.maxOf { list[it].alpha }
