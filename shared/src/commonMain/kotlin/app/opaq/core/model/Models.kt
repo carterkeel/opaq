@@ -91,6 +91,11 @@ data class AppState(
     /** When the profile (name, color, photo) last changed or was last published, unix seconds. */
     val profileChangedAt: Long = 0,
     val profilePublishedAt: Long = 0,
+    /**
+     * When housekeeping last ran on this phone, unix seconds. A longer gap means this phone was off,
+     * and the admin doesn't count that time against members' silence ([Circle.lastHeard]).
+     */
+    val awakeAt: Long = 0,
     /** Profiles other members published to their circles. */
     val profiles: Map<String, MemberProfile> = emptyMap(),
     /** Show other people's profile photos; off shows everyone's initial avatar instead. */
@@ -231,6 +236,13 @@ data class Circle(
     val paused: Boolean = false,
     /** When a timed pause ends (unix seconds); 0 = until resumed by hand. */
     val pausedUntil: Long = 0,
+    /**
+     * When this phone last heard from each member (pubkey to unix seconds): a location update, a
+     * profile or a roster reply, by the time it was sent, never later than this phone's clock. The
+     * admin removes anyone silent for [app.opaq.core.Engine.OFFLINE_REMOVE_AFTER_SECONDS]. Kept on
+     * every phone, so a new admin starts with what it already knew.
+     */
+    val lastHeard: Map<String, Long> = emptyMap(),
 )
 
 @Serializable

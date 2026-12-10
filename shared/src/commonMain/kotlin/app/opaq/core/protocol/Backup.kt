@@ -83,7 +83,9 @@ object Backups {
         showPhotos = s.showPhotos,
         // Only current keys: replaced keys and control keys of earlier epochs never go into a backup.
         circles = s.circles.map {
-            it.copy(previousKeyHex = null, previousEpoch = null, previousValidUntil = null, previousKeyDay = null, oldControls = emptyList(), pendingAcks = emptyList(), handoverSecretHex = null, handoverUntil = 0)
+            it.copy(previousKeyHex = null, previousEpoch = null, previousValidUntil = null, previousKeyDay = null, oldControls = emptyList(), pendingAcks = emptyList(), handoverSecretHex = null, handoverUntil = 0,
+                // Who was heard from when: an old backup restored later mustn't make everyone look gone.
+                lastHeard = emptyMap())
         },
         contacts = s.contacts,
         pendingJoins = s.pendingJoins,
@@ -103,7 +105,7 @@ object Backups {
         sharing = false,
         shareBattery = b.shareBattery,
         showPhotos = b.showPhotos,
-        circles = b.circles,
+        circles = b.circles.map { it.copy(lastHeard = emptyMap()) },
         contacts = b.contacts,
         pendingJoins = b.pendingJoins,
         lastCircleId = b.lastCircleId,

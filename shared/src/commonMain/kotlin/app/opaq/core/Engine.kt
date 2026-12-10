@@ -293,7 +293,9 @@ class Engine(
         endTimedPauses()
         pruneExpired()
         advanceRatchets()
+        noteAwake()
         adminDuties()
+        removeOfflineMembers()
         retryRosters()
         endHandovers()
         pruneHistory()
@@ -1096,6 +1098,7 @@ class Engine(
             heartbeatPublishedAt = 0,
             stale = false,
             pendingAcks = emptyList(),
+            lastHeard = c.lastHeard.filterKeys { k -> members.any { it.pubkey == k } },
             // sendRoster below marks it again if anyone gets the new key without the hybrid seal.
             classicalKeyOut = false,
             history = (c.history + c.members.filter { m -> members.none { it.pubkey == m.pubkey } && m.pubkey != newAdmin }
@@ -1725,10 +1728,10 @@ class Engine(
             val existing = current[body.from]
             if (!target.v2 && existing != null && existing.time >= loc.time) s
             else if (target.v2 && body.seq <= (s.memberSeqs[seqKey] ?: 0L)) s
-            else s.copy(
+            else heard(s.copy(
                 locations = s.locations + (circleId to (current + (body.from to loc))),
                 memberSeqs = if (target.v2) s.memberSeqs + (seqKey to body.seq) else s.memberSeqs,
-            )
+            ), circleId, body.from, event.createdAt)
         }
         if (state.value.locations[circleId]?.get(body.from) == loc) {
             recordHistory(body.from, loc)
@@ -1815,8 +1818,10 @@ class Engine(
         val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS && isJpeg(it) }
         update { s ->
             val existing = s.profiles[body.from]
-            if (existing != null && existing.updated >= body.ts) s
-            else s.copy(profiles = s.profiles + (body.from to MemberProfile(cleanName(body.name), body.color, photo, body.ts)))
+            // A profile is republished daily even while sharing is paused, so it counts as checking in.
+            val heardNow = heard(s, circle.id, body.from, event.createdAt)
+            if (existing != null && existing.updated >= body.ts) heardNow
+            else heardNow.copy(profiles = s.profiles + (body.from to MemberProfile(cleanName(body.name), body.color, photo, body.ts)))
         }
     }
 
@@ -2100,9 +2105,9 @@ class Engine(
 
     private suspend fun onRosterAck(body: RosterAckBody) {
         update { s ->
-            s.copy(circles = s.circles.map { c ->
+            heard(s.copy(circles = s.circles.map { c ->
                 if (c.id != body.circle) c else c.copy(pendingAcks = c.pendingAcks.filterNot { it.pubkey == body.from && it.epoch <= body.epoch })
-            })
+            }), body.circle, body.from, body.ts)
         }
     }
 
@@ -2112,6 +2117,7 @@ class Engine(
         if (c.adminPubkey != myPubkey || c.version < 2 || c.stale) return
         val t = now()
         if (c.members.any { it.pubkey == body.from }) {
+            update { s -> heard(s, c.id, body.from, body.ts) }
             // At most one resend per member every 10 minutes, whether or not they acknowledged the
             // last one: asking and acknowledging in turn mustn't make this phone publish each time (#204).
             val key = "${c.id}|${body.from}"
@@ -2124,6 +2130,83 @@ class Engine(
             // Keys cost nothing, so the limit in all matters more than the one per key (#203).
             if (!outsiderReplyLimit.allow(body.from, t)) return
             sendDirect(c, body.from, RemovedBody(myPubkey, t, c.id, to = body.from, epoch = c.epoch + 1))
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Removing devices that have been offline for two weeks. There is no server, so the admin's
+    // phone does it, the same way as a removal by hand: a new key that only the others receive.
+    // The silent phone takes no part, so a modified app on it can't stop it.
+    // -----------------------------------------------------------------------------------------
+
+    /**
+     * [s] with [pubkey] noted as heard from in [circleId] at [sentAt] (their clock, never later than
+     * ours). Only moves forward, and only in steps of [HEARD_STEP_SECONDS], so frequent updates
+     * don't make this phone rewrite its state.
+     */
+    private fun heard(s: AppState, circleId: String, pubkey: String, sentAt: Long): AppState {
+        if (pubkey == myPubkey) return s
+        // Something dated in the future doesn't count at all: capped at our clock it would count as
+        // "just now" every time a relay sent it again, keeping a phone that's gone in for good.
+        if (sentAt > now() + MAX_CLOCK_SKEW_SECONDS) return s
+        val at = minOf(sentAt, now())
+        val c = s.circles.firstOrNull { it.id == circleId } ?: return s
+        if (c.members.none { it.pubkey == pubkey }) return s
+        val before = c.lastHeard[pubkey]
+        if (before != null && at - before < HEARD_STEP_SECONDS) return s
+        return s.copy(circles = s.circles.map { if (it.id == circleId) it.copy(lastHeard = it.lastHeard + (pubkey to at)) else it })
+    }
+
+    /**
+     * Notes that this phone is running. After a gap of more than [ASLEEP_AFTER_SECONDS] (the phone
+     * was off or Opaq wasn't running), everyone's silence is moved on by the gap: an admin coming
+     * back from two weeks away mustn't take others' silence for their phones being off. Anything they
+     * sent meanwhile that the relays still hold moves it on further once it arrives.
+     */
+    private suspend fun noteAwake() {
+        val t = now()
+        update { s ->
+            val gap = t - s.awakeAt
+            // Written at most every 10 minutes: housekeeping runs every minute.
+            if (gap in 0 until 600) s
+            else if (s.awakeAt == 0L || gap <= ASLEEP_AFTER_SECONDS) s.copy(awakeAt = t)
+            else s.copy(
+                awakeAt = t,
+                circles = s.circles.map { c -> c.copy(lastHeard = c.lastHeard.mapValues { (_, at) -> minOf(at + gap, t) }) },
+            )
+        }
+    }
+
+    /** Admin: removes anyone not heard from for [OFFLINE_REMOVE_AFTER_SECONDS], with a new key. */
+    private suspend fun removeOfflineMembers() {
+        val t = now()
+        // Only once every relay has sent what it holds, so a member's latest updates aren't missed.
+        if (!pool.isSyncedEverywhere(SUB_CIRCLES) || !pool.isSyncedEverywhere(SUB_CONTROL)) return
+        state.value.circles.filter { it.adminPubkey == myPubkey && !it.stale && it.confirmed && it.version >= 2 }.forEach { c ->
+            // Someone with no record yet (they just joined, or this phone just became admin or
+            // updated to this version) starts counting from now.
+            val unknown = c.members.filter { it.pubkey != myPubkey && it.pubkey !in c.lastHeard }
+            if (unknown.isNotEmpty()) update { s ->
+                s.copy(circles = s.circles.map { if (it.id == c.id) it.copy(lastHeard = it.lastHeard + unknown.associate { m -> m.pubkey to t }) else it })
+            }
+            val current = state.value.circles.firstOrNull { it.id == c.id } ?: return@forEach
+            val gone = current.members.filter { m ->
+                // Someone let back in after a removal starts again from when they rejoined.
+                val joined = current.history.lastOrNull { it.change == MembershipChange.JOINED && it.pubkey == m.pubkey }?.at ?: 0
+                val last = maxOf(current.lastHeard[m.pubkey] ?: t, minOf(joined, t))
+                m.pubkey != myPubkey && t - last >= OFFLINE_REMOVE_AFTER_SECONDS
+            }
+            if (gone.isEmpty()) return@forEach
+            // One rotation for everyone who's gone: the new key goes only to the rest.
+            val kept = current.members.filter { m -> gone.none { it.pubkey == m.pubkey } }
+            val rotated = rotate(current, kept, removed = gone.first().pubkey)
+            gone.drop(1).forEach { m ->
+                sendDirect(current, m.pubkey, RemovedBody(myPubkey, t, current.id, to = m.pubkey, epoch = rotated.epoch))
+            }
+            gone.forEach { m ->
+                val name = state.value.contacts[m.pubkey]?.label ?: state.value.profiles[m.pubkey]?.name?.ifBlank { null } ?: m.name.ifBlank { "Someone" }
+                _notices.tryEmit(Notice("$name was removed from ${current.name}", "Their phone hadn't been heard from for 2 weeks. Invite them again if they come back."))
+            }
         }
     }
 
@@ -2302,6 +2385,19 @@ class Engine(
     }
 
     companion object {
+        /**
+         * A member whose phone sends nothing at all (no location, profile or roster reply) for this
+         * long is removed by the admin's phone, which gives the circle a new key. A phone that's
+         * running republishes its profile daily, even with sharing paused.
+         */
+        const val OFFLINE_REMOVE_AFTER_SECONDS = 14 * 24 * 3600L
+
+        /** [Circle.lastHeard] is moved on in steps no smaller than this. */
+        const val HEARD_STEP_SECONDS = 3600L
+
+        /** Housekeeping not running for longer than this means this phone was off. */
+        const val ASLEEP_AFTER_SECONDS = 24 * 3600L
+
         /** How long the previous circle key stays valid after a rotation. */
         const val OVERLAP_SECONDS = 10 * 60L
 
