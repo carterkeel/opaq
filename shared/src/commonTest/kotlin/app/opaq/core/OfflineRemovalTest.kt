@@ -1,7 +1,11 @@
 package app.opaq.core
 
+import app.opaq.core.crypto.KeyPair
+import app.opaq.core.crypto.hexToBytes
 import app.opaq.core.model.MemberLocation
+import app.opaq.core.protocol.CircleCrypto
 import app.opaq.core.protocol.InviteLinks
+import app.opaq.core.protocol.ProfileBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,6 +109,8 @@ class OfflineRemovalTest {
     fun aPausedPhoneThatIsStillRunningStays() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben")
         val id = circleWith(a, b)
+        b.engine.publishLocation(MemberLocation(lat = 41.0, lon = -87.6, accuracy = 5f, time = clock))
+        net.flush()
         b.engine.setSharing(false)
         net.flush()
         pass(20 * 24, a, b)
@@ -145,5 +151,22 @@ class OfflineRemovalTest {
         sync(a, b)
         pass(24, a, b)
         assertTrue(b.me in a.memberIds(id), "not thrown out again for the old silence")
+    }
+
+    @Test
+    fun aModifiedAppCantStayInWithCheckInsDatedInTheFuture() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        // Before going dark, Ben's modified app publishes a profile dated a year ahead, which relays
+        // would keep sending to the admin whenever it subscribes again.
+        val secret = b.engine.state.value.identitySecretHex.hexToBytes()
+        val circle = b.circle(id)!!
+        val publisher = CircleCrypto.memberProfilePublisher(secret, id, circle.epoch)
+        val body = ProfileBody(b.me, clock, "Ben", pub = publisher.publicHex)
+        b.client.publish(CircleCrypto.sealProfileV2(KeyPair(secret), circle.ctlKeyHex!!.hexToBytes(), circle.epoch, body, publisher, clock + 365 * 24 * 3600), true, emptyList())
+        net.flush()
+        b.client.offline()
+        pass(15 * 24, a)
+        assertTrue(b.me !in a.memberIds(id), "a future date doesn't count as checking in")
     }
 }

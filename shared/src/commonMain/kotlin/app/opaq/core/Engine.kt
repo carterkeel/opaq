@@ -2146,6 +2146,9 @@ class Engine(
      */
     private fun heard(s: AppState, circleId: String, pubkey: String, sentAt: Long): AppState {
         if (pubkey == myPubkey) return s
+        // Something dated in the future doesn't count at all: capped at our clock it would count as
+        // "just now" every time a relay sent it again, keeping a phone that's gone in for good.
+        if (sentAt > now() + MAX_CLOCK_SKEW_SECONDS) return s
         val at = minOf(sentAt, now())
         val c = s.circles.firstOrNull { it.id == circleId } ?: return s
         if (c.members.none { it.pubkey == pubkey }) return s
