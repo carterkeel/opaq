@@ -106,6 +106,8 @@ site/        Static GitHub Pages site (pages.yml), no build step:
                           og:url instead of the link sent, dropping the invite.
 docs/readme/ README images: brand wordmarks, the banner and framed screenshots from the iOS simulator
              (test people and locations only).
+store/       play-icon-512.png: the Google Play listing icon (512 × 512, Dark on white, no shadow), scaled down
+             from iosApp's AppIcon-1024.png.
 tools/       generate-app-icons.py: Android icon resources and AppIconArt.kt from the brand SVG geometry.
 ```
 
