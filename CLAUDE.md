@@ -94,6 +94,8 @@ site/        Static GitHub Pages site (pages.yml), no build step:
                           This is the website only; the app never contacts Web3Forms.
              privacy.html, terms.html  the privacy policy and terms of use (#159), linked from Settings
                           and the store listings. Static, no scripts.
+             support.html the support page (opaq.me/support) for the App Store and Google Play listings:
+                          setup, reliable sharing, Apple Watch, moving phones, contact. Static, no scripts.
              j.html       short invite links (opaq.me/j#…, #195): preview tags, then forwards to join.html keeping the #.
              join.html    hands https invite links to the app, long or short. Styled like the rest of the site but loads
                           nothing from anywhere else (no web fonts), so opening an invite contacts no third party. Invite links point at
