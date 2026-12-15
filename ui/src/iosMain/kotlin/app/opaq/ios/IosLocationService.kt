@@ -302,6 +302,8 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 }
                 // An update that reached no relay is replaced as soon as one would get through, rather
                 // than at the next interval: the relays never saw the missed one.
+                // A drive held through a stop ends here, so the resting update says still, and since when.
+                if (goingToSleep) policy.endStoppedDrive(now)
                 if (!sleeping && (goingToSleep || policy.shouldPublish(now) || (missed && engine.canPublishNow()))) {
                     val battery = batteryPercent()
                     val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
@@ -354,8 +356,19 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         wake.trySend(Unit)
     }
 
-    /** Opaq came to the screen: a sleeping phone starts collecting fixes again. */
-    fun appOpened() = wakeUp("app opened")
+    /**
+     * Opaq came to the screen: a sleeping phone starts collecting fixes again. An awake one whose
+     * session iOS refused (started in the background, [sessionRefused]) gets a new one now, which
+     * iOS accepts from the foreground, rather than sleeping at once while on screen.
+     */
+    fun appOpened() {
+        if (sleeping) return wakeUp("app opened")
+        if (!sessionRefused || publishJob?.isActive != true) return
+        stopBackgroundSession(log = false)
+        startBackgroundSession()
+        awakeUntil = nowSeconds() + MotionPolicy.SLEEP_AFTER_SECONDS
+        engine.diagnostic("Background session: restarted, app opened")
+    }
 
     /**
      * Opaq left the screen. A phone that was woken just by opening the app and is still where it

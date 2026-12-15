@@ -144,6 +144,39 @@ class QuietRunningTest {
     }
 
     @Test
+    fun phoneWithoutAWorkingSessionSleepsSoonAfterADriveStops() {
+        // A drive is held through stops for minutes (#155), longer than iOS lets a phone without a
+        // working session run, so a standstill counts after a few seconds.
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.markPublished(now + 5)
+        p.add(still(now + 40))
+        p.add(still(now + 42))
+        assertEquals(Activity.DRIVING, p.snapshot(80, null, now + 42)?.activity, "held through the stop")
+        assertEquals(false, p.shouldSleep(now + 42, after = 0, stillUpdateFirst = false), "not yet")
+        assertEquals(false, p.shouldSleep(now + 600), "the usual rule waits for still")
+        val parked = now + 40 + MotionPolicy.STOPPED_DRIVE_SECONDS
+        assertEquals(true, p.shouldSleep(parked, after = 0, stillUpdateFirst = false))
+        p.endStoppedDrive(parked)
+        val last = p.snapshot(80, null, parked, resting = true)
+        assertEquals(Activity.STILL, last?.activity)
+        assertEquals(now + 40, last?.restingSince, "since it stopped")
+    }
+
+    @Test
+    fun crawlingDriveDoesntCountAsStopped() {
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.add(LocationSample(41.0011, -87.0, 5f, 2f, null, now + 10))
+        p.add(LocationSample(41.0012, -87.0, 5f, 2f, null, now + 12))
+        assertEquals(false, p.shouldSleep(now + 60, after = 0, stillUpdateFirst = false))
+        p.endStoppedDrive(now + 60)
+        assertEquals(Activity.DRIVING, p.snapshot(80, null, now + 60)?.activity)
+    }
+
+    @Test
     fun movingPhoneNeverSleeps() {
         val p = MotionPolicy()
         p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
