@@ -127,17 +127,20 @@ class QuietRunningTest {
         // iOS refused the background session (started while Opaq was off screen): it suspends Opaq 10 to
         // 25 s after the phone stops, so the update saying it stopped has to be the resting one.
         val p = MotionPolicy()
-        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
-        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        // Walking (a drive would be held through the stop for minutes, #155), last update sent while moving.
+        p.add(LocationSample(41.0, -87.0, 5f, 1.5f, null, now))
+        p.add(LocationSample(41.00005, -87.0, 5f, 1.5f, null, now + 5))
         p.markPublished(now + 5)
         assertEquals(false, p.shouldSleep(now + 6, after = 0, stillUpdateFirst = false), "moving")
         p.add(still(now + 40))
-        assertEquals(false, p.shouldSleep(now + 40), "the usual rule waits for a still update and two minutes")
-        assertEquals(true, p.shouldSleep(now + 40, after = 0, stillUpdateFirst = false))
-        assertNotNull(p.snapshot(80, null, now + 40, resting = true)?.restingSince, "says since when")
+        p.add(still(now + 45))
+        assertEquals(Activity.STILL, p.snapshot(80, null, now + 45)?.activity)
+        assertEquals(false, p.shouldSleep(now + 45), "the usual rule waits for a still update and two minutes")
+        assertEquals(true, p.shouldSleep(now + 45, after = 0, stillUpdateFirst = false))
+        assertNotNull(p.snapshot(80, null, now + 45, resting = true)?.restingSince, "says since when")
         // A motion hint still wants fresh fixes first.
-        p.motionHint(now + 41)
-        assertEquals(false, p.shouldSleep(now + 42, after = 0, stillUpdateFirst = false))
+        p.motionHint(now + 46)
+        assertEquals(false, p.shouldSleep(now + 47, after = 0, stillUpdateFirst = false))
     }
 
     @Test
