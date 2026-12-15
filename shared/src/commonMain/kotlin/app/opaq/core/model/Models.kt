@@ -7,7 +7,6 @@ val DEFAULT_RELAYS = listOf(
     "wss://relay.primal.net",
     "wss://relay.snort.social",
     "wss://relay.coinos.io",
-    "wss://relay.nos.social",
 )
 
 /** One change to [DEFAULT_RELAYS] after release. */
@@ -35,6 +34,9 @@ val RELAY_DEFAULTS_CHANGES = listOf(
     // relay.angor.io dropped the connection about 10 times an hour on an iPhone (177 times in 18 hours, often
     // -1011 bad responses, against 32 to 63 for the others), and each reconnect costs battery.
     RelayDefaultsChange(add = listOf("wss://relay.nos.social"), remove = listOf("wss://relay.angor.io")),
+    // relay.nos.social connected and served subscriptions but refused every update with a lasting refusal
+    // (an iPhone log, Dec 9 to 14: 40 times, held off 30 min each), so it carried nothing Opaq sent.
+    RelayDefaultsChange(remove = listOf("wss://relay.nos.social")),
 )
 
 /** [this] with any changes to the default relays made since it was saved. */
