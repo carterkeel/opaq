@@ -6,6 +6,7 @@ import app.opaq.core.model.MemberLocation
 import app.opaq.core.nostr.RelayReplies
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -84,6 +85,17 @@ class QuietRunningTest {
     }
 
     @Test
+    fun relayRefusalReasonsKeepOnlyTheStandardPrefix() {
+        assertEquals("blocked", RelayReplies.reason("blocked: pubkey 3bf0c63f is not allowed here"))
+        assertEquals("rate-limited", RelayReplies.reason("rate-limited: slow down"))
+        assertEquals("restricted", RelayReplies.reason("Restricted: members only"))
+        assertEquals("error, ban", RelayReplies.reason("error: banned for spam"))
+        assertEquals("web of trust or similar", RelayReplies.reason("Policy violated and pubkey is not in our web of trust."))
+        assertEquals("other reason", RelayReplies.reason("something about wss://x.example and 41.0,-87.0"))
+        assertEquals("no reason given", RelayReplies.reason(""))
+    }
+
+    @Test
     fun stillPhoneSleepsAfterTwoMinutesAndSaysSince() {
         val p = MotionPolicy()
         p.add(still(now))
@@ -108,6 +120,24 @@ class QuietRunningTest {
         assertEquals(false, p.shouldSleep(soon - 1, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
         assertEquals(true, p.shouldSleep(soon, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
         assertEquals(false, p.shouldSleep(soon), "the usual wait is still two minutes")
+    }
+
+    @Test
+    fun phoneWithoutAWorkingSessionSleepsAsSoonAsItStops() {
+        // iOS refused the background session (started while Opaq was off screen): it suspends Opaq 10 to
+        // 25 s after the phone stops, so the update saying it stopped has to be the resting one.
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.markPublished(now + 5)
+        assertEquals(false, p.shouldSleep(now + 6, after = 0, stillUpdateFirst = false), "moving")
+        p.add(still(now + 40))
+        assertEquals(false, p.shouldSleep(now + 40), "the usual rule waits for a still update and two minutes")
+        assertEquals(true, p.shouldSleep(now + 40, after = 0, stillUpdateFirst = false))
+        assertNotNull(p.snapshot(80, null, now + 40, resting = true)?.restingSince, "says since when")
+        // A motion hint still wants fresh fixes first.
+        p.motionHint(now + 41)
+        assertEquals(false, p.shouldSleep(now + 42, after = 0, stillUpdateFirst = false))
     }
 
     @Test

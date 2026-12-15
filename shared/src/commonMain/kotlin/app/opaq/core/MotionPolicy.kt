@@ -181,10 +181,15 @@ class MotionPolicy {
      * Whether a phone that can sleep while still (iOS, #170) should now: it has been still for
      * [SLEEP_AFTER_SECONDS], its last update said so, and nothing wants a fresh fix. It sends one
      * last update marked with [snapshot]'s `resting` first.
+     *
+     * [after] 0 with [stillUpdateFirst] false is for iOS when the background session didn't take (it was
+     * started while Opaq was off screen): iOS suspends the app 10 to 25 s after it
+     * goes still, so the resting update has to be the one that says it stopped.
      */
-    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS): Boolean {
+    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS, stillUpdateFirst: Boolean = true): Boolean {
         val since = stillAt ?: return false
-        if (activity != Activity.STILL || latest == null || lastPublishAt == null || lastPublishedMoving != false) return false
+        if (activity != Activity.STILL || latest == null) return false
+        if (stillUpdateFirst && (lastPublishAt == null || lastPublishedMoving != false)) return false
         if (refreshUntil?.let { now <= it } == true || motionHintAt?.let { now - it < HINT_SECONDS } == true) return false
         return now - since >= after
     }

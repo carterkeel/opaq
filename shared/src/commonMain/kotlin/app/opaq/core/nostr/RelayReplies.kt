@@ -33,6 +33,20 @@ internal object RelayReplies {
 
     private val LASTING = setOf("auth-required", "restricted", "blocked")
 
+    /** NIP-01's machine-readable prefixes for OK and CLOSED messages. */
+    private val STANDARD = setOf("duplicate", "pow", "blocked", "rate-limited", "invalid", "restricted", "mute", "error", "auth-required")
+
+    /**
+     * Why a relay refused, for the diagnostic log: only NIP-01's standard prefix, or "web of trust or
+     * similar" for the ban wording [isBan] knows. Never the rest of the relay's message, which is free text.
+     */
+    fun reason(message: String): String = when {
+        prefix(message) in STANDARD -> prefix(message) + if (prefix(message) !in LASTING && isBan(message)) ", ban" else ""
+        isBan(message) -> "web of trust or similar"
+        message.isBlank() -> "no reason given"
+        else -> "other reason"
+    }
+
     private fun prefix(message: String): String = message.substringBefore(':').trim().lowercase()
 
     /**
