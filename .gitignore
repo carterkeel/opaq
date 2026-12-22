@@ -27,3 +27,6 @@ xcuserdata/
 DerivedData/
 iosApp/iosApp.xcodeproj/project.pbxproj
 iosApp/iosApp.xcodeproj/project.pbxproj
+
+# Your own signing team and app id (see iosApp/Local.xcconfig.example)
+iosApp/Local.xcconfig

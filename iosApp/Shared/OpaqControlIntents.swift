@@ -15,7 +15,8 @@ import OpaqUI
 
 /// What the extension may know about the app: whether sharing is on, and nothing else.
 enum OpaqSharedState {
-    static let appGroup = "group.me.opaq.app"
+    /// The App Group follows the app id (OPAQ_APP_ID), so a build with your own id and team works too.
+    static let appGroup = Bundle.main.object(forInfoDictionaryKey: "OpaqAppGroup") as? String ?? "group.me.opaq.app"
     private static let sharingKey = "sharing"
 
     /// Sharing is on for new installs, so that's the guess until the app has said otherwise.
