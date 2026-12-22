@@ -84,6 +84,12 @@ object RelayUrls {
 
     private val localHosts = setOf("localhost", "127.0.0.1", "[::1]", "10.0.2.2")
 
+    /** Just the host name of a relay address, for logs. */
+    fun host(url: String): String =
+        url.trim().substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+            .let { h -> if (h.startsWith("[")) h.substringBefore(']') + "]" else h.substringBefore(':') }
+            .substringAfter('@')
+
     /** Normalises a typed address: trims it and drops a trailing slash. Null if it isn't allowed. */
     fun clean(url: String): String? = url.trim().removeSuffix("/").takeIf { isAllowed(it) }
 
@@ -99,4 +105,77 @@ object RelayUrls {
         if (host.isEmpty() || host.contains('@')) return false
         return scheme == "wss" || (allowLocalPlaintext && host.lowercase() in localHosts)
     }
+
+    /**
+     * True when [url] is allowed and names a host on the public internet: not this device, the
+     * local network, a link-local or private address, or a name that only resolves locally.
+     * Relays that came from someone else (an invite) must pass this; relays the user typed
+     * themselves only need [isAllowed].
+     */
+    fun isPublic(url: String): Boolean {
+        if (!isAllowed(url)) return false
+        val rest = url.trim().substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?')
+        if (authority.startsWith("[")) return isPublicIpv6(authority.substringAfter('[').substringBefore(']'))
+        val host = authority.substringBefore(':').lowercase().removeSuffix(".")
+        if (host.isEmpty()) return false
+        if ('.' !in host) return false
+        if (localSuffixes.any { host == it.removePrefix(".") || host.endsWith(it) }) return false
+        val labels = host.split('.')
+        // Anything that looks numeric is read as an address: only plain dotted decimal is accepted,
+        // and only outside the private ranges. Forms like 0x7f.1 or 2130706433 are refused.
+        if (labels.last().all { it.isDigit() } || labels.last().startsWith("0x")) {
+            val parts = labels.map { it.toIntOrNull() }
+            if (parts.size != 4 || parts.any { it == null || it !in 0..255 }) return false
+            if (labels.any { it.length > 1 && it.startsWith('0') }) return false
+            return isPublicIpv4(parts.map { it!! })
+        }
+        return true
+    }
+
+    private val localSuffixes = listOf(".local", ".localhost", ".localdomain", ".internal", ".intranet", ".lan", ".home", ".home.arpa", ".corp", ".private")
+
+    private fun isPublicIpv4(p: List<Int>): Boolean {
+        val (a, b) = p[0] to p[1]
+        return when {
+            a == 0 || a == 10 || a == 127 -> false
+            a == 100 && b in 64..127 -> false // carrier-grade NAT
+            a == 169 && b == 254 -> false // link-local
+            a == 172 && b in 16..31 -> false
+            a == 192 && b == 168 -> false
+            a == 192 && b == 0 && p[2] == 0 -> false
+            a == 198 && b in 18..19 -> false // benchmarking
+            a >= 224 -> false // multicast and reserved
+            else -> true
+        }
+    }
+
+    private fun isPublicIpv6(address: String): Boolean {
+        val a = address.lowercase()
+        if (a.isEmpty() || a.any { it != ':' && it != '.' && !it.isDigit() && it !in 'a'..'f' }) return false
+        // Global unicast is 2000::/3. Everything else (loopback, unspecified, link-local, unique local,
+        // multicast, IPv4-mapped) is refused.
+        val first = a.substringBefore(':')
+        if (first.isEmpty()) return false
+        val word = first.toIntOrNull(16) ?: return false
+        return word in 0x2000..0x3fff
+    }
+}
+
+/**
+ * Which subscriptions and events each relay gets. Most relays are the user's own and get
+ * everything. A **limited** relay (one that came from an invite) gets only the subscriptions
+ * named for it, and only events published to it by name, so it never learns what this phone
+ * follows or sends for anything else.
+ */
+object RelayScopes {
+    /** The subscriptions from [subs] that [url] may receive, given [limited] (url to allowed ids). */
+    fun subscriptionsFor(url: String, subs: Map<String, List<Filter>>, full: Set<String>, limited: Map<String, Set<String>>): Map<String, List<Filter>> {
+        if (url in full) return subs
+        val allowed = limited[url] ?: return emptyMap()
+        return subs.filterKeys { it in allowed }
+    }
+
+    /** Whether an event published with [alsoTo] goes to [url]. */
+    fun publishesTo(url: String, full: Set<String>, alsoTo: Collection<String>): Boolean = url in full || url in alsoTo
 }

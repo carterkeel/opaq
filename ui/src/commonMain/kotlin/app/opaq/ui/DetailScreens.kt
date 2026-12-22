@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import app.opaq.core.model.canInvite
 import androidx.compose.material3.CircularProgressIndicator
 import app.opaq.core.protocol.ShortInvite
 import app.opaq.core.InviteLookup
@@ -84,6 +85,10 @@ import app.opaq.core.model.Precision
 import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.AppState
 import app.opaq.core.model.Invite
+import app.opaq.core.model.MAP_AUTO
+import app.opaq.core.model.MAP_DARK
+import app.opaq.core.model.MAP_LIGHT
+import app.opaq.core.model.mapModeOrDefault
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_LIGHT
 import app.opaq.core.model.THEME_MIDNIGHT
@@ -157,7 +162,7 @@ private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation
     val ground = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxWidth()) {
         if (shown.isNotEmpty()) {
-            key(state.darkMap) { HistoryMap(shown, segments, null, Modifier.matchParentSize(), darkMap = state.darkMap, animate = false, showStops = false) }
+            HistoryMap(shown, segments, null, Modifier.matchParentSize(), darkMap = LocalMapDark.current, animate = false, showStops = false)
             Box(
                 Modifier.matchParentSize()
                     .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.25f), 0.3f to ground.copy(alpha = 0.5f), 0.55f to ground.copy(alpha = 0.88f), 0.7f to ground))
@@ -186,7 +191,7 @@ private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation
  * floats over it, and a plain bar fades in behind it once the page scrolls.
  */
 @Composable
-private fun ProfileScaffold(onBack: () -> Unit, darkMap: Boolean, content: @Composable ColumnScope.() -> Unit) {
+private fun ProfileScaffold(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     val ground = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize()) {
@@ -204,12 +209,12 @@ private fun ProfileScaffold(onBack: () -> Unit, darkMap: Boolean, content: @Comp
                 .height(64.dp),
         )
         // The status bar fade, as on the home screen: stronger when a dark theme sits over a light map.
-        val clash = LocalDarkTheme.current && !darkMap
+        val clash = statusBarClash()
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(ground.copy(alpha = if (clash) 0.92f else 0.72f)))
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(ground.copy(alpha = 0.72f + 0.2f * clash)))
             Box(
-                Modifier.fillMaxWidth().height(if (clash) 36.dp else 28.dp)
-                    .background(Brush.verticalGradient(listOf(ground.copy(alpha = if (clash) 0.92f else 0.72f), ground.copy(alpha = if (clash) 0.6f else 0.35f), ground.copy(alpha = 0f)))),
+                Modifier.fillMaxWidth().height(28.dp + 8.dp * clash)
+                    .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0.72f + 0.2f * clash), ground.copy(alpha = 0.35f + 0.25f * clash), ground.copy(alpha = 0f)))),
             )
         }
         Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).height(64.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -232,7 +237,6 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val now = rememberNow()
     val isMe = pubkey == me
     val amAdmin = circle.adminPubkey == me
-    val isManager = pubkey in circle.managers
     val info = avatarFor(state, pubkey, me, member.name)
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
@@ -245,7 +249,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val haptics = rememberHaptics()
     val platform = LocalPlatform.current
 
-    ProfileScaffold(onBack, state.darkMap) {
+    ProfileScaffold(onBack) {
         val subtitle = when {
             isMe -> "This is you"
             contact?.label != null && published.isNotBlank() && published != contact.label -> "Calls themself “$published”"
@@ -287,8 +291,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
             onClick = onHistory,
         )
         when {
-            pubkey == circle.adminPubkey -> SettingsRow("Admin of ${circle.name}", "Can invite, approve and remove people", AppIcons.Star)
-            isManager -> SettingsRow("Manager in ${circle.name}", "Can invite and approve people", AppIcons.Person)
+            pubkey == circle.adminPubkey -> SettingsRow("Admin of ${circle.name}", "Can remove people and hand over the circle", AppIcons.Star)
         }
         val waiting = circle.pendingAcks.firstOrNull { it.pubkey == pubkey && now - it.firstSentAt > 600 }
         if (waiting != null) {
@@ -327,12 +330,6 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
         if (!isMe && amAdmin) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
             SectionHeader("Admin")
-            SettingsRow(
-                if (isManager) "Remove as manager" else "Make a manager",
-                if (isManager) "They'll no longer be able to invite people" else "They can invite and approve people",
-                if (isManager) AppIcons.PersonRemove else AppIcons.PersonAdd,
-                onClick = { gate.require { actions.setManager(circleId, pubkey, !isManager) } },
-            )
             SettingsRow("Make admin", "Hand over ${circle.name}. You'll become a regular member.", AppIcons.Star, onClick = { confirmAdmin = true })
             SettingsRow("Remove from ${circle.name}", icon = AppIcons.Delete, titleColor = MaterialTheme.colorScheme.error, onClick = { confirmRemove = true })
         }
@@ -357,7 +354,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     if (confirmAdmin) {
         ConfirmSheet(
             title = "Make ${info.name} the admin?",
-            text = "They'll control ${circle.name}: inviting, removing people and choosing managers. You can't undo this yourself.",
+            text = "They'll control ${circle.name}: removing people and handing it over. You can't undo this yourself.",
             confirm = "Make admin",
             onConfirm = { confirmAdmin = false; gate.require { actions.transferAdmin(circleId, pubkey) } },
             onDismiss = { confirmAdmin = false },
@@ -466,7 +463,7 @@ fun AvatarColorGrid(name: String, me: String, selected: Int, photoSet: Boolean, 
 }
 
 // -------------------------------------------------------------------------------------------------
-// Invite: QR code and link (only for the admin and managers)
+// Invite: QR code and link (anyone in the circle)
 // -------------------------------------------------------------------------------------------------
 
 @Composable
@@ -480,7 +477,7 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
     val hours = if (longer) 24 else 1
 
     ScreenScaffold("Invite to ${circle?.name ?: "circle"}", onBack) {
-        if (circle != null && (circle.adminPubkey == me || me in circle.managers)) {
+        if (circle != null && circle.canInvite(me)) {
             AnimatedContent(
                 targetState = link,
                 transitionSpec = { (fadeIn() + slideInVertically { it / 6 }).togetherWith(fadeOut()) },
@@ -570,9 +567,8 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                 }
             }
         } else if (circle != null) {
-            val admin = circle.members.firstOrNull { it.pubkey == circle.adminPubkey }
             InfoCard(Gutter) {
-                Text("Only ${admin?.let { avatarFor(state, it.pubkey, me, it.name).name } ?: "the circle admin"} and managers can invite people to ${circle.name}.")
+                Text("You can invite people to ${circle.name} once your phone has the circle's new key.")
             }
         }
     }
@@ -824,6 +820,7 @@ fun SettingsSectionScreen(
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     var showHistoryDays by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
+    var showMapMode by remember { mutableStateOf(false) }
     var showAppIcon by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var showRelays by remember { mutableStateOf(false) }
@@ -855,8 +852,6 @@ fun SettingsSectionScreen(
                         AppIcons.Battery,
                     ) { actions.setSleepWhileStill(it) }
                 }
-                // Asleep while still, Opaq isn't using location, so the pill goes away by itself: no need to explain hiding it.
-                if (!state.sleepWhileStill) platform.sharingHint?.let { hint -> Box(Gutter.padding(top = 8.dp, bottom = 8.dp)) { hint() } }
                 AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     Column {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -870,7 +865,6 @@ fun SettingsSectionScreen(
                 state.circles.forEach { c ->
                     val role = when {
                         c.adminPubkey == me -> " · you're the admin"
-                        me in c.managers -> " · you're a manager"
                         else -> ""
                     }
                     SettingsRow(c.name, "${c.members.size} ${if (c.members.size == 1) "person" else "people"} · key #${c.epoch}$role", AppIcons.Circles, onClick = { onCircle(c.id) }) {
@@ -895,7 +889,7 @@ fun SettingsSectionScreen(
                     }
                 }
                 SwitchRow("Show profile photos", "Off shows everyone's initial instead", state.showPhotos, AppIcons.Face) { actions.setShowPhotos(it) }
-                SwitchRow("Dark map", "Darker map colors, easier on the eyes at night", state.darkMap, AppIcons.Moon) { actions.setDarkMap(it) }
+                SettingsRow("Map", mapModeLabel(state.mapModeOrDefault), AppIcons.Moon, onClick = { showMapMode = true })
             }
 
             SettingsSection.Privacy -> {
@@ -1026,6 +1020,9 @@ fun SettingsSectionScreen(
     if (showTheme) {
         ThemeSheet(state.themeMode, onPick = { mode -> showTheme = false; actions.setThemeMode(mode) }, onDismiss = { showTheme = false })
     }
+    if (showMapMode) {
+        MapModeSheet(state.mapModeOrDefault, onPick = { mode -> showMapMode = false; actions.setMapMode(mode) }, onDismiss = { showMapMode = false })
+    }
     if (showHistoryDays) {
         HistoryDaysSheet(state.historyDays, onPick = { days ->
             showHistoryDays = false
@@ -1056,18 +1053,47 @@ private fun themeLabel(mode: String) = when (mode) {
     else -> "System default"
 }
 
+private fun mapModeLabel(mode: String) = when (mode) {
+    MAP_LIGHT -> "Always light"
+    MAP_DARK -> "Always dark"
+    else -> "Dark after sunset"
+}
+
+/** Settings → Appearance → Map: dark after sunset where you are (the default), or always light or dark. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MapModeSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text("Map", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
+            Caption("Dark after sunset turns the map dark when the sun sets where you are, and light again at sunrise. It's worked out on this phone; nothing is looked up online.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
+            listOf(MAP_AUTO, MAP_LIGHT, MAP_DARK).forEach { mode ->
+                SettingsRow(mapModeLabel(mode), onClick = { pick(mode) }) {
+                    if (mode == current) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
 /** Settings → Appearance → Theme: follow the phone (the default), or always light, dark or midnight. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Theme", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption("System default follows your phone's light or dark setting. Midnight is dark with a black background.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
             val modes = listOf(THEME_SYSTEM, THEME_LIGHT, THEME_DARK, THEME_MIDNIGHT)
             val selected = if (current in modes) current else THEME_SYSTEM
             modes.forEach { mode ->
-                SettingsRow(themeLabel(mode), onClick = { onPick(mode) }) {
+                SettingsRow(themeLabel(mode), onClick = { pick(mode) }) {
                     if (mode == selected) Icon(AppIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 }
             }
@@ -1100,13 +1126,16 @@ fun AppIconPreview(choice: AppIconChoice, size: Dp) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppIconSheet(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (String) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("App icon", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption("The icon on your home screen. It can take a moment to change.", Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)))
             AppIconChoice.entries.forEach { choice ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { onPick(choice.id) }.padding(horizontal = 24.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().clickable { pick(choice.id) }.padding(horizontal = 24.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AppIconPreview(choice, 48.dp)

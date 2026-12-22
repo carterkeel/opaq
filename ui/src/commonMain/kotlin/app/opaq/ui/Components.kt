@@ -54,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
@@ -549,14 +550,14 @@ object AppIcons {
         moveTo(12f, 7f); lineTo(12f, 12f); lineTo(15.5f, 14f)
     }
 
-    /** A person with a plus: someone joined, or make them a manager. */
+    /** A person with a plus: someone joined. */
     val PersonAdd: ImageVector = stroke("PersonAdd") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)
         moveTo(19f, 8f); lineTo(19f, 14f); moveTo(16f, 11f); lineTo(22f, 11f)
     }
 
-    /** A person with a minus: someone left, or no longer a manager. */
+    /** A person with a minus: someone left. */
     val PersonRemove: ImageVector = stroke("PersonRemove") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)
@@ -806,6 +807,23 @@ object AppIcons {
  * [onDismiss] runs when the sheet is swiped away, closed with back or tapped outside; the
  * [dismiss] button runs [onSecondary] if given (a real answer, like "Deny"), else [onDismiss].
  */
+/** A pick-one sheet's state, and a way to slide it down before acting on the pick. */
+@OptIn(ExperimentalMaterial3Api::class)
+internal class PickSheet(val state: SheetState, private val scope: kotlinx.coroutines.CoroutineScope) {
+    /** Slides the sheet down, as a swipe would, and only then runs [then] (which removes it). */
+    fun closeThen(then: () -> Unit) {
+        scope.launch { state.hide() }.invokeOnCompletion { then() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun rememberPickSheet(): PickSheet {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    return remember(state, scope) { PickSheet(state, scope) }
+}
+
 /** A short explanation in a sheet, with one button to close it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

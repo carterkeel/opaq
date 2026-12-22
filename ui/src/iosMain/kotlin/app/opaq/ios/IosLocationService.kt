@@ -45,7 +45,6 @@ import platform.CoreLocation.kCLAuthorizationStatusAuthorizedWhenInUse
 import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import platform.CoreLocation.kCLDistanceFilterNone
 import platform.CoreLocation.kCLLocationAccuracyBest
-import platform.CoreLocation.kCLLocationAccuracyHundredMeters
 import platform.CoreLocation.kCLLocationAccuracyThreeKilometers
 import platform.CoreMotion.CMMotionActivity
 import platform.CoreMotion.CMMotionActivityConfidenceLow
@@ -65,16 +64,15 @@ import platform.darwin.dispatch_get_main_queue
  *
  * iOS suspends apps freely; Opaq stays running only while location updates are on. So
  * updates stay on the whole time sharing is on (GPS while moving, coarse while still) with
- * automatic pausing off. With While Using access that needs a [CLBackgroundActivitySession]
- * ([wantsSession]), which brings a blue location pill nobody can swipe away. With Always access
- * there's no session: a still phone asks for 100 m instead ([applyStillAccuracy]), which iOS counts
- * as using location, and the pill iOS shows on the Dynamic Island can be swiped away (Settings →
- * Sharing shows how, [PillSwipeHint]). Whether that keeps iOS from freezing Opaq while still, as
- * the session did (#165), is being checked on real phones. Significant-change monitoring makes iOS
+ * automatic pausing off, and a [CLBackgroundActivitySession] held whatever the permission
+ * ([wantsSession]), which brings a blue location pill nobody can swipe away. Without the session
+ * iOS froze Opaq within minutes of going still with While Using access (#165), and with Always
+ * access it ended Opaq within minutes of leaving the screen, so updates came only when iOS
+ * relaunched it, 6 to 13 minutes apart (Dec 2026 log). Significant-change monitoring makes iOS
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
  * With Always access and "Sleep while still" on (off by default), a phone that has stayed still for two minutes sleeps (#170): one last update
- * says since when, location updates stop and iOS suspends Opaq. Viewers show "here for 3 h".
+ * says since when, location updates and the session stop and iOS suspends Opaq. Viewers show "here for 3 h".
  * Leaving the geofence, a significant location change or opening the app wakes it.
  *
  * Two things stand in for Android's significant-motion sensor, so a walk or drive is noticed
@@ -162,13 +160,12 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     val hasAlways: Boolean get() = authorization.value == kCLAuthorizationStatusAuthorizedAlways
 
     /**
-     * The background session is held only with While Using access, where iOS needs it to keep
-     * location going in the background and shows its pill anyway. With Always access Opaq runs
-     * without it: the session's pill can't be swiped away, the one iOS shows without it can.
-     * (Settings → Sharing used to have a "Show blue location pill" switch; its old answer, stored as
-     * `showLocationIndicator`, is no longer read.)
+     * The background session is held whenever sharing is on and the phone isn't asleep (#170),
+     * with Always access too: a log showed iOS ending Opaq minutes after it left the screen without
+     * it. (Settings → Sharing used to have a "Show blue location pill" switch; its old answer,
+     * stored as `showLocationIndicator`, is no longer read.)
      */
-    private val wantsSession: Boolean get() = !hasAlways
+    private val wantsSession: Boolean get() = !sleeping
 
     init {
         manager.delegate = delegate
@@ -259,7 +256,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (authorization.value == kCLAuthorizationStatusAuthorizedWhenInUse) manager.requestAlwaysAuthorization()
         if (canRunInBackground) {
             manager.allowsBackgroundLocationUpdates = true
-            manager.showsBackgroundLocationIndicator = false // While Using shows it anyway
+            manager.showsBackgroundLocationIndicator = false // the background session shows it anyway
         }
         setAccuracy(high = true)
         startBackgroundSession()
@@ -327,6 +324,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         sleptSinceTick = true
         engine.diagnostic("Sleeping while still: waiting for movement")
         manager.stopUpdatingLocation()
+        stopBackgroundSession(log = false)
     }
 
     /** Back from [sleep]: movement, the app opened, a locate request, or no longer Always access. */
@@ -337,6 +335,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         // Woken after hours of sleep: the first tick isn't a freeze either.
         sleptSinceTick = true
         engine.diagnostic("Awake: $why")
+        startBackgroundSession()
         manager.startUpdatingLocation()
         wake.trySend(Unit)
     }
@@ -379,10 +378,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
      */
     private fun startBackgroundSession() {
         if (backgroundSession != null || !canRunInBackground) return
-        if (!wantsSession) {
-            engine.diagnostic("Background session: not needed (Always access)")
-            return
-        }
+        if (!wantsSession) return
         serviceSession = CLServiceSession.sessionRequiringAuthorization(
             if (hasAlways) CLServiceSessionAuthorizationRequirementAlways
             else CLServiceSessionAuthorizationRequirementWhenInUse,
@@ -406,7 +402,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     }
 
     private fun stopBackgroundSession(log: Boolean = true) {
-        if (log && backgroundSession != null) engine.diagnostic("Background session: off (Always access)")
+        if (log && backgroundSession != null) engine.diagnostic("Background session: off")
         backgroundSession?.invalidate()
         backgroundSession = null
         serviceSession?.invalidate()
@@ -415,14 +411,14 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     }
 
     /**
-     * Location access changed while sharing (While Using to Always, say): take up or drop the
-     * background session to match ([wantsSession]), and the still accuracy that goes with it.
+     * Location access changed while sharing (While Using to Always, say): renew the service session
+     * for the new permission. Losing Always wakes a sleeping phone, which can't be relaunched without it.
      */
     private fun followPermission() {
         if (!hasAlways) wakeUp("permission changed")
-        if (publishJob?.isActive != true || !canRunInBackground || wantsSession == (backgroundSession != null)) return
-        if (wantsSession) startBackgroundSession() else stopBackgroundSession()
-        if (highAccuracy == false) applyStillAccuracy()
+        if (publishJob?.isActive != true || !canRunInBackground || !wantsSession) return
+        stopBackgroundSession(log = false)
+        startBackgroundSession()
     }
 
     /**
@@ -511,15 +507,10 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         if (high) monitor?.removeConditionFromMonitoringWithIdentifier(STILL_REGION) else placeStillRegion()
     }
 
-    /**
-     * Still: 3 km while the background session holds Opaq awake (While Using). With Always access
-     * there's no session, so ask for 100 m instead: iOS counts that as using location and keeps
-     * Opaq running, at more battery.
-     */
+    /** Still: 3 km, the cheapest there is; the background session keeps Opaq running. */
     private fun applyStillAccuracy() {
-        val coarse = wantsSession
-        engine.diagnostic(if (coarse) "Location: coarse (still)" else "Location: 100 m (still, no session)")
-        manager.desiredAccuracy = if (coarse) kCLLocationAccuracyThreeKilometers else kCLLocationAccuracyHundredMeters
+        engine.diagnostic("Location: coarse (still)")
+        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
     }
 
     private fun batteryPercent(): Int? =

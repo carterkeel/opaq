@@ -69,12 +69,18 @@ class LocationHistory(private val files: HistoryFiles) {
         val sorted = (loc.points.map { HistoryPoint(it.t, it.lat, it.lon, activity) } +
             HistoryPoint(loc.time, loc.lat, loc.lon, activity, loc.accuracy, loc.speed)).sortedBy { it.t }
         // While driving, keep the speed: the reported one for the newest point, and for the recent
-        // path the distance to the next point over the time it took.
+        // path the distance along it to the newest point over the time that took. Not point to
+        // point: fixes come about a second apart and their times are whole seconds, so one step
+        // could make 1.9 s look like 1 and the speed nearly double (a 70 mph drive showed 130).
         val candidates = if (activity != Activity.DRIVING) sorted.map { it.copy(v = null) } else sorted.mapIndexed { i, p ->
             if (p.v != null) return@mapIndexed p
-            val next = sorted.getOrNull(i + 1) ?: return@mapIndexed p
-            val dt = next.t - p.t
-            if (dt <= 0) p else p.copy(v = (MotionPolicy.distanceMeters(p.lat, p.lon, next.lat, next.lon) / dt).toFloat().takeIf { it < 90f })
+            val last = sorted.last()
+            val dt = last.t - p.t
+            if (dt < MIN_PATH_SPEED_SECONDS) return@mapIndexed p
+            val meters = (i until sorted.size - 1).sumOf { k ->
+                MotionPolicy.distanceMeters(sorted[k].lat, sorted[k].lon, sorted[k + 1].lat, sorted[k + 1].lon)
+            }
+            p.copy(v = (meters / dt).toFloat().takeIf { it < 90f })
         }
         val kept = mutableListOf<HistoryPoint>()
         for (p in candidates) {
@@ -151,6 +157,9 @@ class LocationHistory(private val files: HistoryFiles) {
         private const val STILL_STEP_METERS = 50.0
         private const val STILL_EVERY_SECONDS = 15 * 60L
 
+        /** A path point's speed is worked out over at least this long, so whole-second times can't inflate it. */
+        private const val MIN_PATH_SPEED_SECONDS = 5L
+
         fun prefix(pubkey: String) = "h-" + PlatformCrypto.sha256(("qm-history|$pubkey").encodeToByteArray()).copyOf(8).toHex() + "-"
         fun day(t: Long): Long = t.floorDiv(86_400L)
         fun moving(a: Activity) = a == Activity.WALKING || a == Activity.CYCLING || a == Activity.DRIVING
@@ -165,9 +174,8 @@ data class HistorySegment(val activity: Activity, val start: Long, val end: Long
     /** Sharing was paused for this stretch (#156); it ends when the next update came. */
     val paused: Boolean get() = points.firstOrNull()?.p == true
 
-    /** Fastest speed kept for a drive, in m/s. A speed worked out across a GPS jump doesn't count. */
-    val topSpeed: Float? get() =
-        if (activity == Activity.DRIVING) points.mapNotNull { it.v }.filter { it <= HistorySegments.MAX_STEP_SPEED }.maxOrNull() else null
+    /** Fastest speed kept for a drive, in m/s ([HistorySegments.topSpeed]). */
+    val topSpeed: Float? get() = if (activity == Activity.DRIVING) HistorySegments.topSpeed(points) else null
 
     /**
      * Distance over time for a drive, in m/s, counting only real travel ([HistorySegments.travelled]):
@@ -198,6 +206,18 @@ object HistorySegments {
      * The fastest believable step: half as fast again as the top speed the phone reported (GPS
      * speeds are steady even when positions jump), at least 15 m/s, and never over [MAX_STEP_SPEED].
      */
+    /**
+     * The fastest speed in [points], in m/s. The speeds the phone reported with its updates (the
+     * points that have an accuracy) are the ones to go by: GPS measures them directly. Speeds
+     * worked out from a path's points count only when no update reported one (older files kept
+     * them point to point, which whole-second times could nearly double). A speed worked out
+     * across a GPS jump never counts.
+     */
+    fun topSpeed(points: List<HistoryPoint>): Float? {
+        val reported = points.filter { it.acc != null }.mapNotNull { it.v }.filter { it <= MAX_STEP_SPEED }
+        return (reported.ifEmpty { points.mapNotNull { it.v }.filter { it <= MAX_STEP_SPEED } }).maxOrNull()
+    }
+
     fun stepLimit(top: Float?): Float = if (top == null) MAX_STEP_SPEED else (top * 1.5f).coerceIn(15f, MAX_STEP_SPEED)
 
     /**
@@ -249,7 +269,7 @@ object HistorySegments {
             val end = runs.getOrNull(i + 1)?.first()?.t ?: run.last().t
             val activity = run.groupingBy { it.a }.eachCount().maxByOrNull { it.value }!!.key
             // Only real travel counts towards the distance: not GPS jumps or rough network fixes.
-            val top = if (activity == Activity.DRIVING) run.mapNotNull { it.v }.filter { it <= MAX_STEP_SPEED }.maxOrNull() else null
+            val top = if (activity == Activity.DRIVING) topSpeed(run) else null
             val meters = travelled(run, stepLimit(top)).first
             HistorySegment(activity, run.first().t, end, if (LocationHistory.moving(activity)) meters else 0.0, run)
         }

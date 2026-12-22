@@ -239,7 +239,9 @@ class MotionPolicy {
      */
     fun snapshot(battery: Int?, status: String? = null, now: Long? = null, resting: Boolean = false): MemberLocation? {
         val last = buffer.lastOrNull() ?: return null
-        val points = buffer.filter { it.time >= last.time - 60 }.takeLast(6).map { Point(round6(it.lat), round6(it.lon), it.time) }
+        // Only fixes accurate enough to draw a path with: a rough network fix among them made the
+        // viewer's history and replay jump hundreds of metres to the side and back.
+        val points = buffer.filter { it.time >= last.time - 60 && it.accuracy <= PATH_ACCURACY }.takeLast(6).map { Point(round6(it.lat), round6(it.lon), it.time) }
         return MemberLocation(
             lat = round6(last.lat),
             lon = round6(last.lon),
@@ -274,6 +276,9 @@ class MotionPolicy {
         private const val BUFFER_SECONDS = 5 * 60L
         private const val SPEED_WINDOW = 30L
         private const val GOOD_ACCURACY = 30f
+
+        /** Fixes rougher than this aren't sent as path points (they have no accuracy of their own there). */
+        private const val PATH_ACCURACY = 50f
 
         /** No fix for this long means the phone has stopped (moving phones get one every few seconds). */
         const val QUIET_SECONDS = 60L

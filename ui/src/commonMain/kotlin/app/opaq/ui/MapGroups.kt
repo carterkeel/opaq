@@ -36,18 +36,23 @@ internal data class GroupFace(val color: Color, val initial: String, val photo: 
 /** A face, ring included, is this wide on the map. */
 internal const val FACE_DP = 40f
 
-/** A thin white edge (so the ring stands out on any map), the status ring, then a white gap. */
+/** A thin edge (so the ring stands out on any map), the status ring, then a gap, both the pin backdrop's colour. */
 private const val EDGE_DP = 1.2f
 private const val STATUS_DP = 2.8f
 private const val RING_DP = 5.2f
 
 /**
  * One person on the map: their photo or initial inside their status ring (blue exact, green
- * approximate, grey offline) with a white edge, dimmed (greyed, or a faded photo) when they're
+ * approximate, grey offline) with an edge in the pin backdrop's colour ([edge]: white, or slate on
+ * the dark map), dimmed (greyed, or a faded photo) when they're
  * offline. Its shadow and backdrop are drawn with the other pins ([PeopleAnimator]). Faces in a group are
  * the same pictures drawn at other sizes, so they can glide and grow in and out of a group.
  */
-internal class FacePainter(private val face: GroupFace, private val measurer: TextMeasurer) : Painter() {
+internal class FacePainter(
+    private val face: GroupFace,
+    private val measurer: TextMeasurer,
+    private val edge: () -> Color = { Color.White },
+) : Painter() {
     override val intrinsicSize: Size get() = Size.Unspecified
 
     override fun DrawScope.onDraw() {
@@ -55,9 +60,10 @@ internal class FacePainter(private val face: GroupFace, private val measurer: Te
         val d = FACE_DP * unit
         val center = Offset(size.width / 2, size.height / 2)
         val inner = d / 2 - RING_DP * unit
-        drawCircle(Color.White, d / 2, center)
+        val edge = edge()
+        drawCircle(edge, d / 2, center)
         drawCircle(face.ring, d / 2 - EDGE_DP * unit, center)
-        drawCircle(Color.White, d / 2 - (EDGE_DP + STATUS_DP) * unit, center)
+        drawCircle(edge, d / 2 - (EDGE_DP + STATUS_DP) * unit, center)
         val image = face.photo
         if (image != null) {
             val side = minOf(image.width, image.height)
@@ -103,8 +109,8 @@ internal fun hexColor(hex: String): Color =
  */
 @Composable
 internal fun MapOverlayScope.WorldEdges(dark: Boolean, lon: Double, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
-    val north = if (dark) Color(0xFF1B1B1D) else Color(0xFF9EBDFF)
-    val south = if (dark) Color(0xFF0C0C0C) else Color(0xFFE0ECEC)
+    val north = mapColor(dark, Color(0xFF9EBDFF), NightEdges.north)
+    val south = mapColor(dark, Color(0xFFE0ECEC), NightEdges.south)
     val at = lon.takeIf { it.isFinite() } ?: 0.0
     Box(
         Modifier.placedAt(org.maplibre.spatialk.geojson.Position(at, -WORLD_EDGE_LAT), Alignment.TopCenter)
@@ -116,6 +122,12 @@ internal fun MapOverlayScope.WorldEdges(dark: Boolean, lon: Double, width: andro
             .size(width * 2, height)
             .drawBehind { drawRect(north) },
     )
+}
+
+/** The Arctic Ocean and Antarctic ice as the dark map paints them. */
+private object NightEdges {
+    val north = nightOf("water", "water", "fill", "fill-color", "rgb(158,189,255)")
+    val south = nightOf("landcover_ice", "landcover", "fill", "fill-color", "rgba(224, 236, 236, 1)")
 }
 
 /** Just inside Web Mercator's edge (85.0511°), so the fill overlaps the map by a hair and no seam shows. */

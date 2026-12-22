@@ -59,7 +59,7 @@ Runs on Android 8.0+ and iOS 17+ (iPhone and iPad) from one shared Kotlin Multip
 - **Live map.** Everyone in the circle as a dot with their photo or colour, plus a people list with what they're doing ("Walking", "Driving", "Still") and battery level if they share it. Tap a dot or a row to open their profile.
 - **Smooth movement.** Between updates, a moving person's dot carries on along the road they're on, so it doesn't jump with every update. This is worked out on your phone; nothing extra is sent.
 - **Location history.** Each phone keeps the updates it receives in encrypted files on the device (7 days by default, up to 90, or off). Open it from a profile to see the day's path and stops.
-- **Circles.** Invite with a link or QR code, scan codes in the app, let a link be used by up to 10 people, and approve every join. Make people managers, hand over the admin role, rename, remove someone (which changes the key), or delete the circle.
+- **Circles.** Invite with a link or QR code, scan codes in the app, let a link be used by up to 10 people, and approve every join. Anyone in a circle can invite. Hand over the admin role, rename, remove someone (which changes the key), or delete the circle.
 - **Verification.** Compare device codes, or scan the QR in person; verified contacts get a green check.
 - **Your phone, your keys.** Optional PIN, a security log of PIN changes, lockouts and backups, and a passphrase-encrypted backup file (Argon2id) you can restore on a new phone.
 - **Privacy options.** Connect through Tor (with Orbot), choose your own relays, hide the app in recent apps, turn off profile photos or battery sharing.

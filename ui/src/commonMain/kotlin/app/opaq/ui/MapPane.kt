@@ -30,12 +30,13 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.opaq.core.GeoPoint
+import app.opaq.core.HistoryPath
+import app.opaq.core.MapRoad
+import app.opaq.core.PathMap
 import app.opaq.core.HistoryPoint
-import app.opaq.core.MotionPolicy
 import app.opaq.core.HistorySegment
 import app.opaq.core.LocationHistory
 import app.opaq.core.Prediction
-import app.opaq.core.RoadSnap
 import app.opaq.core.Roads
 import app.opaq.core.Track
 import app.opaq.core.model.Activity
@@ -93,6 +94,8 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.MultiLineString
+import org.maplibre.spatialk.geojson.MultiPolygon
+import org.maplibre.spatialk.geojson.Polygon
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 
@@ -127,17 +130,14 @@ private const val STREET_ZOOM = 15.5
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
-/** OpenFreeMap's dark style, for people who turn on Settings → Display → Dark map. */
-private const val DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
-
-private fun mapStyle(dark: Boolean): BaseStyle = BaseStyle.Uri(if (dark) DARK_STYLE_URL else STYLE_URL)
+/**
+ * OpenFreeMap's Liberty style, light or dark: the dark map is the same style recoloured in place
+ * ([rememberNightPaint]), so it can fade between the two without reloading.
+ */
+private val MapStyle: BaseStyle = BaseStyle.Uri(STYLE_URL)
 
 /** Text the map must show for OpenFreeMap / OpenMapTiles / OpenStreetMap data. */
 const val MAP_ATTRIBUTION = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
-
-/** The credits' colour: the map has its own light or dark look, so the phone's theme would make them vanish on it. */
-fun mapCreditColor(darkMap: Boolean): androidx.compose.ui.graphics.Color =
-    if (darkMap) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f) else Palette.Ink.copy(alpha = 0.65f)
 
 /** Rotation is off, as it was with the Android-only map. */
 private val Interactions = MapInteractions(MapInteractions.Standard) {
@@ -200,10 +200,13 @@ fun MapPane(
     // One picture per person: their photo or initial inside their status ring, dimmed when offline.
     val measurer = rememberTextMeasurer()
     val ringColors = Format.Ring.entries.associateWith { ringColor(it) }
+    // The white round people's faces, groups and pointers stood out too much on the dark map:
+    // there it's a light slate, clearly seen against the map without glaring.
+    val pinBackdrop by androidx.compose.animation.animateColorAsState(if (darkMap) PinBackdropNight else Color.White, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "pin backdrop")
     val faceIcons = remember(shown.map(::faceKey).toSet(), ringColors) {
         shown.distinctBy { it.id }.map { m ->
             val offline = m.kind == MapMarker.Kind.OFFLINE
-            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer)
+            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer) { pinBackdrop }
         }
     }
     val placesGeo = remember(places) { placesToGeoJson(places) }
@@ -236,7 +239,12 @@ fun MapPane(
             }
         }
     }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    // Place names: the accent on a white outline, or white on a dark outline on the dark map,
+    // where blue text on navy is hard to read.
+    val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
+    val placeHalo = mapColor(darkMap, Color.White, NightHalo)
+    val placeHaloWidth by androidx.compose.animation.core.animateFloatAsState(if (darkMap) 2f else 1.5f, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "place outline")
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))
         FillLayer(id = "rough-fill", source = rough, color = feature["color"].convertToColor(), opacity = const(0.10f))
         LineLayer(
@@ -257,12 +265,13 @@ fun MapPane(
             textField = format(span(feature["name"].asString())),
             textFont = const(listOf("Noto Sans Bold")),
             textSize = const(12.sp),
-            textColor = const(Palette.Ultramarine),
-            textHaloColor = const(Color.White),
-            textHaloWidth = const(1.5.dp),
+            textColor = const(placeText),
+            textHaloColor = const(placeHalo),
+            textHaloWidth = const(placeHaloWidth.dp),
         )
     }
     mapRef[0] = mapState
+    val nightCover = rememberNightPaint(mapState, darkMap)
 
     // Regroup every half zoom level, as the map zooms.
     LaunchedEffect(mapState) {
@@ -371,6 +380,7 @@ fun MapPane(
                 PinLabels(groups)
             },
         )
+        NightCover(nightCover)
         // MapLibre puts a point that's off screen at the screen's edge, so people far off to one side
         // were drawn stuck to it while panning. They're placed from the camera's own centre instead.
         // Drawn over the map in one canvas that follows the camera every frame, rather than as map
@@ -384,6 +394,7 @@ fun MapPane(
             project = { m, anchor -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m, anchor) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
             hits = hits,
             modifier = Modifier.fillMaxSize(),
+            backdrop = { pinBackdrop },
         )
     }
 }
@@ -450,7 +461,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
         put("type", "Point")
         putJsonArray("coordinates") { add(lon); add(lat) }
     }.toString()
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val areaSource = rememberGeoJsonSource(GeoJsonData.JsonString(area))
         FillLayer(id = "pick-fill", source = areaSource, color = const(Palette.Ultramarine), opacity = const(0.15f))
         LineLayer(id = "pick-edge", source = areaSource, color = const(Palette.Ultramarine), width = const(2.dp))
@@ -471,6 +482,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             strokeWidth = const(2.dp),
         )
     }
+    val nightCover = rememberNightPaint(mapState, darkMap)
     BoxWithConstraints(modifier) {
         val widthDp = maxWidth.value.toDouble()
         // The area about a third of the map's width across.
@@ -496,6 +508,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             uiOptions = remember { overlayMapUiOptions() },
             overlay = {},
         )
+        NightCover(nightCover)
     }
 }
 
@@ -638,14 +651,17 @@ internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
  * A day of someone's history: the path coloured by activity (driving, walking) and a
  * dot where they stayed put. Frames the whole day, or [focus] (one tapped stretch) when set.
  *
- * The path is lined up with roads it runs close to ([RoadSnap]), using the roads in the map tiles
- * already on screen, so it's redone whenever the map stops moving. Nothing is sent anywhere.
+ * The path is cleaned of GPS jumps, lined up with roads it runs close to and smoothed
+ * ([HistoryPath]), using the roads and water in the map tiles already on screen, so it's redone
+ * whenever the map stops moving. Where few updates came through (weak signal), the stretch between
+ * is drawn in yellow as an estimate, along the roads when they join it up, and left out when the
+ * only way would be straight across water. Nothing is sent anywhere.
  */
 @Composable
 fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus: List<HistoryPoint>?, modifier: Modifier = Modifier, darkMap: Boolean = false, animate: Boolean = true, showStops: Boolean = true) {
-    var lines by remember(segments) { mutableStateOf(historyLines(segments, emptyList())) }
+    var lines by remember(segments) { mutableStateOf(historyLines(segments, PathMap.EMPTY)) }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val lineSource = rememberGeoJsonSource(GeoJsonData.JsonString(lines))
         val stopSource = rememberGeoJsonSource(GeoJsonData.JsonString(stops))
         LineLayer(
@@ -663,6 +679,7 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
             strokeWidth = const(2.dp),
         )
     }
+    val nightCover = rememberNightPaint(mapState, darkMap)
     LaunchedEffect(mapState, points, focus) {
         val frame = focus?.takeIf { it.isNotEmpty() } ?: points
         if (frame.isEmpty()) return@LaunchedEffect
@@ -685,14 +702,16 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
                 var seen = -1
                 for (wait in listOf(300L, 900L, 2000L)) {
                     delay(wait)
-                    val roads = runCatching { visibleRoads(mapState.queryRenderedFeatures(view)) }.getOrDefault(emptyList())
-                    if (roads.size == seen) continue
-                    seen = roads.size
-                    lines = withContext(Dispatchers.Default) { historyLines(segments, roads) }
+                    val map = runCatching { visiblePathMap(mapState.queryRenderedFeatures(view)) }.getOrDefault(PathMap.EMPTY)
+                    val count = map.roads.size + map.water.size
+                    if (count == seen) continue
+                    seen = count
+                    lines = withContext(Dispatchers.Default) { historyLines(segments, map) }
                 }
             }
         }
         MaplibreMap(modifier = Modifier.fillMaxSize(), state = mapState, cameraConstraints = worldFills(maxHeight), interactions = Interactions, uiOptions = remember { overlayMapUiOptions() }, overlay = {})
+        NightCover(nightCover)
     }
 }
 
@@ -710,80 +729,99 @@ private fun worldFills(height: Dp): CameraConstraints = remember(height) {
 /** Road classes in OpenMapTiles' transportation layer that people travel along (not rail or ferries). */
 private val ROAD_CLASSES = setOf("motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path", "busway")
 
-/** How close a recorded point must be to a road to be drawn on it. Walkers leave roads more, so less. */
-private fun snapMeters(activity: Activity) = if (activity == Activity.WALKING) 12.0 else 25.0
+/** Roads cars don't use (footpaths, cycleways) and roads walkers don't (motorways). */
+private val NOT_DRIVABLE = setOf("path")
+private val NOT_WALKABLE = setOf("motorway")
+
+/** Water classes in OpenMapTiles' water layer (areas, not the waterway lines). */
+private val WATER_CLASSES = setOf("ocean", "lake", "river", "pond", "dock")
+
+/** Drawn over a stretch where few updates came through, so the way taken is an estimate. */
+internal const val ESTIMATE_COLOR_HEX = "#F2B705"
+
+private typealias MapFeature = org.maplibre.spatialk.geojson.Feature<org.maplibre.spatialk.geojson.Geometry, kotlinx.serialization.json.JsonObject?>
+
+private fun lineParts(f: MapFeature): List<List<Position>> = when (val g = f.geometry) {
+    is LineString -> listOf(g.coordinates)
+    is MultiLineString -> g.coordinates
+    else -> emptyList()
+}
 
 /** The roads among the features drawn on the map, once each (a road is drawn by several layers). */
-private fun visibleRoads(features: List<org.maplibre.spatialk.geojson.Feature<org.maplibre.spatialk.geojson.Geometry, kotlinx.serialization.json.JsonObject?>>): List<List<GeoPoint>> {
+private fun visibleRoads(features: List<MapFeature>): List<List<GeoPoint>> = roadsOf(features).map { it.second }
+
+private fun roadsOf(features: List<MapFeature>): List<Pair<String, List<GeoPoint>>> {
     val seen = HashSet<String>()
-    val roads = ArrayList<List<GeoPoint>>()
+    val roads = ArrayList<Pair<String, List<GeoPoint>>>()
     for (f in features) {
-        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content
+        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content ?: continue
         if (cls !in ROAD_CLASSES) continue
-        val parts: List<List<Position>> = when (val g = f.geometry) {
-            is LineString -> listOf(g.coordinates)
-            is MultiLineString -> g.coordinates
-            else -> continue
-        }
-        for (part in parts) {
+        for (part in lineParts(f)) {
             if (part.size < 2) continue
             val a = part.first(); val b = part.last()
-            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${part.size}")) roads += part.map { GeoPoint(it.latitude, it.longitude) }
+            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${part.size}")) roads += cls to part.map { GeoPoint(it.latitude, it.longitude) }
         }
     }
     return roads
 }
 
-private fun historyLines(segments: List<HistorySegment>, roads: List<List<GeoPoint>>): String = buildJsonObject {
+/** Roads (and who can use them) and water areas drawn on the map, for [HistoryPath]. */
+private fun visiblePathMap(features: List<MapFeature>): PathMap {
+    val roads = roadsOf(features).map { (cls, points) -> MapRoad(points, walkable = cls !in NOT_WALKABLE, drivable = cls !in NOT_DRIVABLE) }
+    val seen = HashSet<String>()
+    val water = ArrayList<List<List<GeoPoint>>>()
+    for (f in features) {
+        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content ?: continue
+        if (cls !in WATER_CLASSES) continue
+        val polygons: List<List<List<Position>>> = when (val g = f.geometry) {
+            is Polygon -> listOf(g.coordinates)
+            is MultiPolygon -> g.coordinates
+            else -> continue
+        }
+        for (rings in polygons) {
+            val outer = rings.firstOrNull() ?: continue
+            if (outer.size < 3) continue
+            val a = outer.first(); val b = outer[outer.size / 2]
+            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${outer.size}")) {
+                water += rings.map { ring -> ring.map { GeoPoint(it.latitude, it.longitude) } }
+            }
+        }
+    }
+    return PathMap(roads, water)
+}
+
+private fun historyLines(segments: List<HistorySegment>, map: PathMap): String = buildJsonObject {
     put("type", "FeatureCollection")
     putJsonArray("features") {
+        val recorded = ArrayList<Pair<List<GeoPoint>, String>>()
+        val estimated = ArrayList<List<GeoPoint>>()
         segments.forEachIndexed { i, seg ->
             if (!LocationHistory.moving(seg.activity)) return@forEachIndexed
             // Start from where the previous stretch ended, so the path has no gaps, unless that was
-            // a pause or long ago (#156): then there's no knowing the way taken, so draw none.
-            val before = segments.getOrNull(i - 1)?.takeIf { !it.paused }?.points?.lastOrNull()
-            val points = listOfNotNull(before) + seg.points
-            // A gap in the recording (phone off, no signal) splits the line rather than drawing a
-            // straight one across it, which could run through water or buildings.
-            historyPieces(points).forEach { piece ->
-                val recorded = piece.map { GeoPoint(it.lat, it.lon) }
-                if (recorded.size < 2) return@forEach
-                val snapped = RoadSnap.snap(recorded, roads, snapMeters(seg.activity))
-                // Still leave from the dot of the stop before, which is drawn where it was recorded.
-                val fromStop = piece.first() === before && segments.getOrNull(i - 1)?.let { !LocationHistory.moving(it.activity) } == true
-                val path = if (fromStop && snapped.first() != recorded.first()) listOf(recorded.first()) + snapped else snapped
-                addJsonObject {
-                    put("type", "Feature")
-                    putJsonObject("geometry") {
-                        put("type", "LineString")
-                        putJsonArray("coordinates") { path.forEach { p -> addJsonArray { add(p.lon); add(p.lat) } } }
-                    }
-                    putJsonObject("properties") { put("color", activityColorHex(seg.activity)) }
+            // a pause (#156): then there's no knowing the way taken, so draw none. A long silence
+            // or a jump across water is left out or drawn as an estimate by HistoryPath.
+            val previous = segments.getOrNull(i - 1)
+            val before = previous?.takeIf { !it.paused }?.points?.lastOrNull()
+            // Still leave from the dot of the stop before, which is drawn where it was recorded.
+            val fromStop = before != null && !LocationHistory.moving(previous.activity)
+            HistoryPath.draw(listOfNotNull(before) + seg.points, seg.activity, map, pinFirst = fromStop).forEach { run ->
+                if (run.points.size < 2) return@forEach
+                if (run.kind == HistoryPath.Kind.ESTIMATED) estimated += run.points else recorded += run.points to activityColorHex(seg.activity)
+            }
+        }
+        // Estimates first, so the recorded path is drawn over them where they meet.
+        (estimated.map { it to ESTIMATE_COLOR_HEX } + recorded).forEach { (path, color) ->
+            addJsonObject {
+                put("type", "Feature")
+                putJsonObject("geometry") {
+                    put("type", "LineString")
+                    putJsonArray("coordinates") { path.forEach { p -> addJsonArray { add(p.lon); add(p.lat) } } }
                 }
+                putJsonObject("properties") { put("color", color) }
             }
         }
     }
 }.toString()
-
-/**
- * Splits recorded points where there's a gap no line should bridge (#156): over 3 minutes with
- * nothing recorded while moving, or a jump faster than any car.
- */
-internal fun historyPieces(points: List<HistoryPoint>): List<List<HistoryPoint>> {
-    val pieces = mutableListOf<MutableList<HistoryPoint>>()
-    points.forEach { p ->
-        val last = pieces.lastOrNull()?.lastOrNull()
-        val gap = last != null && run {
-            val dt = p.t - last.t
-            val meters = MotionPolicy.distanceMeters(last.lat, last.lon, p.lat, p.lon)
-            dt > HISTORY_GAP_SECONDS || (dt > 0 && meters / dt > app.opaq.core.HistorySegments.MAX_STEP_SPEED) || (dt <= 0 && meters > 500)
-        }
-        if (last == null || gap) pieces += mutableListOf(p) else pieces.last() += p
-    }
-    return pieces
-}
-
-private const val HISTORY_GAP_SECONDS = 180L
 
 private fun historyStops(segments: List<HistorySegment>): String = buildJsonObject {
     put("type", "FeatureCollection")

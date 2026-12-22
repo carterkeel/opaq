@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import app.opaq.core.model.canInvite
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -378,22 +379,20 @@ fun HomeScreen(
                 }
             }
 
-            // Switching the map style recreates the map, so it's keyed on the setting.
-            key(state.darkMap) {
-                MapPane(
-                    markers = markers,
-                    focusKey = circle.id,
-                    focus = focus,
-                    bottomInset = if (landscape) 0.dp else with(density) { (fullH - defaultY).toDp() },
-                    endInset = if (landscape) with(density) { panelW.toDp() } else 0.dp,
-                    modifier = Modifier.fillMaxSize(),
-                    darkMap = state.darkMap,
-                    onPersonClick = openProfile,
-                    onGroupClick = { ids, faces -> together = ids to faces },
-                    // Alert areas (#151) watching this circle, only on this phone.
-                    places = state.places.filter { isEveryone || it.circleId == null || it.circleId == circle.id },
-                )
-            }
+            // Light or dark, it's the same map: it fades between the two in place (MapNight.kt).
+            MapPane(
+                markers = markers,
+                focusKey = circle.id,
+                focus = focus,
+                bottomInset = if (landscape) 0.dp else with(density) { (fullH - defaultY).toDp() },
+                endInset = if (landscape) with(density) { panelW.toDp() } else 0.dp,
+                modifier = Modifier.fillMaxSize(),
+                darkMap = LocalMapDark.current,
+                onPersonClick = openProfile,
+                onGroupClick = { ids, faces -> together = ids to faces },
+                // Alert areas (#151) watching this circle, only on this phone.
+                places = state.places.filter { isEveryone || it.circleId == null || it.circleId == circle.id },
+            )
             // The people in a tapped stack, popping up from it over the map (#146).
             GroupBubble(
                 state = state,
@@ -415,13 +414,13 @@ fun HomeScreen(
             // The icons follow the app theme, so a dark theme over the light map (white icons on pale
             // streets) needs a stronger fade than when the theme and the map match.
             val scrim = MaterialTheme.colorScheme.background
-            val clash = LocalDarkTheme.current && !state.darkMap
-            val top = if (clash) 0.92f else 0.72f
-            val mid = if (clash) 0.6f else 0.35f
+            val clash = statusBarClash()
+            val top = 0.72f + 0.2f * clash
+            val mid = 0.35f + 0.25f * clash
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(with(density) { insetTop.toDp() } + if (clash) 36.dp else 28.dp)
+                    .height(with(density) { insetTop.toDp() } + 28.dp + 8.dp * clash)
                     .background(Brush.verticalGradient(listOf(scrim.copy(alpha = top), scrim.copy(alpha = mid), scrim.copy(alpha = 0f)))),
             )
 
@@ -569,7 +568,7 @@ fun HomeScreen(
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
-                    color = mapCreditColor(state.darkMap),
+                    color = mapCreditColor(),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .offset { IntOffset((gap + insetStart).roundToInt(), -(insetBottom + with(density) { 4.dp.toPx() }).roundToInt()) },
@@ -641,7 +640,7 @@ fun HomeScreen(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
-                color = mapCreditColor(state.darkMap),
+                color = mapCreditColor(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
@@ -725,8 +724,8 @@ fun HomeScreen(
                 onSelect = { onSelectCircle(it) },
                 onNew = { showCircles = false; showCreate = true },
                 onJoin = { showCircles = false; onJoin() },
-                // The admin and managers invite from here; Everyone (#147) has no invite of its own.
-                onInvite = if (!isEveryone && (circle.adminPubkey == me || me in circle.managers)) {
+                // Anyone in the circle invites from here; Everyone (#147) has no invite of its own.
+                onInvite = if (!isEveryone && circle.canInvite(me)) {
                     { showCircles = false; onAdd(circle.id) }
                 } else {
                     null
@@ -1018,7 +1017,6 @@ private fun PeopleList(
                         )
                         val role = when (m.pubkey) {
                             circle.adminPubkey -> "Admin"
-                            in circle.managers -> "Manager"
                             else -> null
                         }
                         if (role != null) {

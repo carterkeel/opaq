@@ -211,7 +211,6 @@ class SecurityTest {
         clock += Engine.AUTH_WINDOW_SECONDS + 1
         assertFailsWith<IllegalStateException> { e.createInvite(c.id) }
         assertFailsWith<IllegalStateException> { e.setRelays(listOf("wss://evil.example")) }
-        assertFailsWith<IllegalStateException> { e.setManager(c.id, "f".repeat(64), true) }
         assertFailsWith<IllegalStateException> { e.deleteCircle(c.id) }
         assertFailsWith<IllegalStateException> { e.resetIdentity() }
         assertFailsWith<IllegalStateException> { e.removePin() }

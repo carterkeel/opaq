@@ -1,7 +1,12 @@
 package app.opaq.core
 
 import app.opaq.core.crypto.toHex
+import app.opaq.core.model.AppState
+import app.opaq.core.model.MAP_AUTO
+import app.opaq.core.model.MAP_DARK
+import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.Member
+import app.opaq.core.model.mapModeOrDefault
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_MIDNIGHT
 import app.opaq.core.model.THEME_SYSTEM
@@ -54,6 +59,23 @@ class EngineTest {
         val restored = engine()
         restored.importBackup(e.exportBackup("correct horse battery"), "correct horse battery")
         assertFalse(restored.state.value.shareBattery)
+    }
+
+    @Test
+    fun mapGoesDarkAfterSunsetUnlessChosenOtherwise() = runTest {
+        // New installs, and anyone who never turned on the old "Dark map" switch: automatic.
+        assertEquals(MAP_AUTO, AppState(identitySecretHex = "").mapModeOrDefault)
+        // Whoever had it on keeps a dark map all day.
+        assertEquals(MAP_DARK, AppState(identitySecretHex = "", darkMap = true).mapModeOrDefault)
+        // A value from a newer version reads as automatic.
+        assertEquals(MAP_AUTO, AppState(identitySecretHex = "", mapMode = "sepia").mapModeOrDefault)
+
+        val e = engine()
+        e.setMyName("Me")
+        e.setMapMode(MAP_LIGHT)
+        assertEquals(MAP_LIGHT, e.state.value.mapModeOrDefault)
+        assertFailsWith<IllegalArgumentException> { e.setMapMode("sepia") }
+        assertEquals(MAP_LIGHT, e.state.value.mapModeOrDefault)
     }
 
     @Test
@@ -119,25 +141,30 @@ class EngineTest {
     fun savedStatesGetDefaultRelayChangesOnce() = runTest {
         val store = MemoryStore()
         val a = engine(store)
-        val now = listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.angor.io")
+        val now = listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social")
         suspend fun savedAt(version: Int, relays: List<String>): Engine {
             a.setRelays(relays)
             store.data = store.data!!.replace(Regex("\"relayDefaultsVersion\":\\d+"), "\"relayDefaultsVersion\":$version")
             return engine(store)
         }
         // Saved before offchain.pub was a default: gets it, then loses it with damus and nostr.mom (#165),
-        // and bitcoiner.social is swapped for angor.io.
+        // bitcoiner.social is swapped for angor.io, and angor.io for nos.social.
         assertEquals(now, savedAt(0, listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom")).state.value.relays)
         // Saved with the previous defaults, plus a relay the user added themselves, which stays.
         val b = savedAt(1, listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub", "wss://my.relay"))
-        assertEquals(listOf("wss://nos.lol", "wss://relay.primal.net", "wss://my.relay", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.angor.io"), b.state.value.relays)
-        // Saved with bitcoiner.social as a default: swapped for angor.io.
+        assertEquals(listOf("wss://nos.lol", "wss://relay.primal.net", "wss://my.relay", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social"), b.state.value.relays)
+        // Saved with bitcoiner.social as a default: swapped for angor.io, then nos.social.
         assertEquals(now, savedAt(2, listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://nostr.bitcoiner.social")).state.value.relays)
+        // Saved with angor.io as a default: swapped for nos.social, keeping a relay the user added.
+        assertEquals(
+            listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://my.relay", "wss://relay.nos.social"),
+            savedAt(3, listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.angor.io", "wss://my.relay")).state.value.relays,
+        )
         // Changing the list afterwards sticks: nothing is added or removed on the next launch.
         b.setRelays(listOf("wss://relay.damus.io", "wss://nos.lol"))
         assertEquals(listOf("wss://relay.damus.io", "wss://nos.lol"), engine(store).state.value.relays)
         // Someone who kept only relays that were removed gets the new defaults in their place.
-        assertEquals(listOf("wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.angor.io"), savedAt(1, listOf("wss://relay.damus.io")).state.value.relays)
+        assertEquals(listOf("wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social"), savedAt(1, listOf("wss://relay.damus.io")).state.value.relays)
         // New installs start with the current defaults, and removing one there sticks too.
         val freshStore = MemoryStore()
         val c = engine(freshStore)
@@ -168,12 +195,13 @@ class EngineTest {
     }
 
     @Test
-    fun managersCanInviteButOnlyTheAdminChoosesThem() = runTest {
+    fun anyoneInTheCircleCanInvite() = runTest {
         val a = engine()
         val c = a.createCircle("Family")
         assertTrue(a.canInvite(c))
         assertTrue(a.createInvite(c.id).startsWith("opaq://join#"))
-        val stranger = Member("f".repeat(64), "Nobody")
-        assertFailsWith<IllegalArgumentException> { a.setManager(c.id, stranger.pubkey, true) }
+        // Not with a key this phone knows was replaced, and not for a circle it isn't in.
+        assertFalse(a.canInvite(c.copy(stale = true)))
+        assertFalse(a.canInvite(c.copy(members = listOf(Member("f".repeat(64), "Nobody")))))
     }
 }

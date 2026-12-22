@@ -12,7 +12,10 @@ import app.opaq.core.nostr.Kinds
 import app.opaq.core.protocol.Body
 import app.opaq.core.protocol.CircleCrypto
 import app.opaq.core.protocol.DirectMessages
+import app.opaq.core.protocol.InviteData
 import app.opaq.core.protocol.InviteLinks
+import app.opaq.core.protocol.LeftBody
+import app.opaq.core.protocol.RosterBody
 import app.opaq.core.protocol.JoinRequestBody
 import app.opaq.core.protocol.LocationBody
 import app.opaq.core.protocol.LocationRequestBody
@@ -131,7 +134,7 @@ class ModifiedAppTest {
 
     private fun rosterOf(c: Circle, day: Long = CircleCrypto.day(clock)) = RosterCircle(
         c.id, c.name, CircleCrypto.keyForDay(c.keyHex.hexToBytes(), c.keyDay, c.id, c.epoch, day)!!.toHex(), c.epoch,
-        c.adminPubkey, c.members, c.managers, v = 2, day = day, ctl = c.ctlKeyHex,
+        c.adminPubkey, c.members, v = 2, day = day, ctl = c.ctlKeyHex,
     )
 
     private fun fakeMembers(n: Int, tag: String) = List(n) { Member(KeyPair.generate().publicHex, "Fake $tag$it") }
@@ -166,15 +169,13 @@ class ModifiedAppTest {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // A manager
+    // Any member (everyone can invite and approve)
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun aManagerCantPushTheCirclePastTheMemberLimit() = runTest {
+    fun aMemberCantPushTheCirclePastTheMemberLimit() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
         val id = circleWith(a, b, c)
-        a.engine.setManager(id, b.me, true)
-        sync(a, b, c)
         // Each roster stays within the limit on its own; together they add 300 people.
         repeat(2) { round ->
             clock += 1
@@ -184,29 +185,43 @@ class ModifiedAppTest {
             deliver(b, c, id, Roster2Body(b.me, clock, roster))
         }
         val size = a.circle(id)!!.members.size
-        assertTrue(size > 3, "check: the manager's rosters arrived")
+        assertTrue(size > 3, "check: the member's rosters arrived")
         // The admin makes a change; everyone should follow it.
         clock += 1
-        a.engine.setManager(id, c.me, true)
+        a.engine.transferAdmin(id, c.me)
         net.flush()
-        assertTrue(
-            c.me in c.circle(id)!!.managers,
+        assertEquals(
+            c.me, c.circle(id)!!.adminPubkey,
             "the admin's member list grew to $size (limit ${Engine.MAX_MEMBERS}), and Cal's phone refused the admin's next roster",
         )
     }
 
     @Test
-    fun aManagerCantRenameTheCircle() = runTest {
+    fun aMemberCantRenameTheCircle() = runTest {
         val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
         val id = circleWith(a, b, c)
-        a.engine.setManager(id, b.me, true)
-        sync(a, b, c)
         clock += 1
         val added = fakeMembers(1, "")
         val rc = rosterOf(b.circle(id)!!)
         deliver(b, c, id, Roster2Body(b.me, clock, rc.copy(name = "Renamed by Ben", members = rc.members + added)))
-        assertTrue(c.circle(id)!!.members.any { it.pubkey == added.single().pubkey }, "check: the manager's roster arrived")
-        assertEquals("Family", c.circle(id)!!.name, "a manager's roster renamed the circle on Cal's phone")
+        assertTrue(c.circle(id)!!.members.any { it.pubkey == added.single().pubkey }, "check: the member's roster arrived")
+        assertEquals("Family", c.circle(id)!!.name, "a member's roster renamed the circle on Cal's phone")
+    }
+
+    @Test
+    fun aMembersRosterCanOnlyAddPeople() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben"); val c = Phone("Cal")
+        val id = circleWith(a, b, c)
+        clock += 1
+        val rc = rosterOf(b.circle(id)!!)
+        // Drop Cal and make Ben the admin: neither sticks on Ana's phone.
+        deliver(b, a, id, Roster2Body(b.me, clock, rc.copy(admin = b.me)))
+        assertEquals(a.me, a.circle(id)!!.adminPubkey)
+        deliver(b, a, id, Roster2Body(b.me, clock + 1, rc.copy(members = rc.members.filterNot { it.pubkey == c.me })))
+        assertTrue(a.circle(id)!!.members.any { it.pubkey == c.me }, "a member can't remove anyone")
+        // A new key from a member isn't taken either.
+        deliver(b, a, id, Roster2Body(b.me, clock + 2, rc.copy(epoch = rc.epoch + 1, key = KeyPair.generate().secret.toHex(), ctl = KeyPair.generate().secret.toHex())))
+        assertEquals(rc.epoch, a.circle(id)!!.epoch)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -367,5 +382,74 @@ class ModifiedAppTest {
         val profile = a.engine.state.value.profiles[b.me]!!
         assertEquals("Ben2", profile.name, "check: the profile arrived")
         assertNull(profile.photo, "Ana's phone kept a photo that isn't a JPEG and will hand it to the image decoder")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Protocol versions, joining rosters and leave notices
+    // ---------------------------------------------------------------------------------------------
+
+    /** Mallory's invite, accepted by [joiner]; returns the invite. */
+    private suspend fun malloryInvite(mallory: KeyPair, joiner: Phone, circleId: String): InviteData {
+        val invite = InviteLinks.signed(mallory, InviteData(k = mallory.publicHex, n = "Mallory", r = emptyList(), c = circleId, cn = "Trap", s = "ab".repeat(16), e = clock + 3600))
+        joiner.engine.acceptInvite(invite, codesMatch = true)
+        net.flush()
+        return invite
+    }
+
+    private suspend fun sendToJoin(mallory: KeyPair, joiner: Phone, invite: InviteData, body: Body) {
+        net.client { _, _ -> }.publish(DirectMessages.seal(mallory, joiner.me, body, clock, InviteLinks.inbox(invite.s)))
+        net.flush()
+    }
+
+    @Test
+    fun anInviterCantStartACircleOnV1OrMakeTheJoinerItsAdmin() = runTest {
+        val ben = Phone("Ben")
+        val mallory = KeyPair.generate()
+        val id = "c".repeat(32)
+        val invite = malloryInvite(mallory, ben, id)
+        val members = listOf(Member(mallory.publicHex, "Mallory"), Member(ben.me, "Ben"))
+        val key = KeyPair.generate().secret.toHex()
+        val ctl = KeyPair.generate().secret.toHex()
+        val day = CircleCrypto.day(clock)
+
+        clock += 1
+        sendToJoin(mallory, ben, invite, RosterBody(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, mallory.publicHex, members)))
+        assertNull(ben.circle(id), "a v1 roster doesn't start a circle")
+
+        clock += 1
+        sendToJoin(mallory, ben, invite, Roster2Body(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, ben.me, members, v = 2, day = day, ctl = ctl)))
+        assertNull(ben.circle(id), "a joining roster can't make the joiner the admin")
+
+        // Check: a proper roster from the inviter is taken.
+        clock += 1
+        sendToJoin(mallory, ben, invite, Roster2Body(mallory.publicHex, clock, RosterCircle(id, "Trap", key, 1, mallory.publicHex, members, v = 2, day = day, ctl = ctl)))
+        assertNotNull(ben.circle(id))
+        assertEquals(mallory.publicHex, ben.circle(id)!!.adminPubkey)
+    }
+
+    @Test
+    fun anAdminCantTakeAV2CircleBackToV1() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        val c = a.circle(id)!!
+        clock += 1
+        val v1 = RosterCircle(c.id, c.name, KeyPair.generate().secret.toHex(), c.epoch + 1, a.me, c.members)
+        deliver(a, b, id, RosterBody(a.me, clock, v1))
+        assertEquals(2, b.circle(id)!!.version)
+        assertEquals(c.epoch, b.circle(id)!!.epoch, "the v1 roster was ignored")
+    }
+
+    @Test
+    fun anOldOrUnaddressedLeaveNoticeDoesNotRemoveAnyone() = runTest {
+        val a = Phone("Ana"); val b = Phone("Ben")
+        val id = circleWith(a, b)
+        val epoch = a.circle(id)!!.epoch
+        clock += 60
+        deliver(b, a, id, LeftBody(b.me, clock, id))
+        assertTrue(a.circle(id)!!.members.any { it.pubkey == b.me }, "a notice naming no recipient or key is ignored")
+        deliver(b, a, id, LeftBody(b.me, clock, id, to = a.me, epoch = epoch - 1))
+        assertTrue(a.circle(id)!!.members.any { it.pubkey == b.me }, "a notice for an older key is ignored")
+        deliver(b, a, id, LeftBody(b.me, clock, id, to = a.me, epoch = epoch))
+        assertTrue(a.circle(id)!!.members.none { it.pubkey == b.me }, "check: a current one removes them")
     }
 }

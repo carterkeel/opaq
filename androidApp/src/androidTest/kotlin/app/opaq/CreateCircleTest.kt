@@ -416,7 +416,7 @@ class CreateCircleTest {
         listOf(
             "Sharing" to "Share my location",
             "Circles" to "Family",
-            "Appearance" to "Dark map",
+            "Appearance" to "Map",
             "Privacy" to "Location history",
             "Security" to "Security log",
             "Backups" to "Back up to a file",
@@ -486,7 +486,7 @@ class CreateCircleTest {
         waitFor("Appearance").click()
         waitFor("Theme").click()
         waitFor("Dark").click()
-        waitFor("Dark map")
+        waitFor("Map")
         shot("settings-theme-dark")
         waitFor("Theme").click()
         waitFor("System default").click()

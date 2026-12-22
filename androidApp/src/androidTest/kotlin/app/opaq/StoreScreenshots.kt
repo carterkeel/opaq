@@ -15,6 +15,7 @@ import app.opaq.core.crypto.toHex
 import app.opaq.core.LocationHistory
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
+import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.Contact
 import app.opaq.core.model.LocationPrecision
 import app.opaq.core.model.Member
@@ -145,6 +146,8 @@ class StoreScreenshots {
             myColor = 0,
             setupDone = true,
             sharing = true,
+            // The light map, whatever time the screenshots are taken; the dark ones turn it dark.
+            mapMode = MAP_LIGHT,
             profileChangedAt = now,
             historyKeyHex = historyKey,
             circles = s.circles.map { c ->
@@ -258,7 +261,8 @@ class StoreScreenshots {
             device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
             Thread.sleep(2_500) // the map moves, the list pops in
             shot("group")
-            device.click(device.displayWidth / 2, device.displayHeight / 6) // tap elsewhere: closes
+            // Back closes it. (A tap high on the map could land on the list itself, which can sit up there.)
+            device.pressBack()
             Thread.sleep(1_000)
         }
 
@@ -653,13 +657,12 @@ class StoreScreenshots {
 
     private fun mark(name: String) = Log.i(TAG, "mark $name")
 
-    /** Settings → Appearance → Dark map, then back to the map. */
+    /** Settings → Appearance → Map → Always dark (or Always light), then back to the map. */
     private fun darkMap(on: Boolean) {
         (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance").click()
-        val row = waitFor("Dark map")
-        val switch = device.findObjects(By.checkable(true)).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.visibleBounds.centerY()) }
-        if (switch == null || switch.isChecked != on) row.click()
+        waitFor("Map").click()
+        waitFor(if (on) "Always dark" else "Always light").click()
         Thread.sleep(800)
         device.pressBack()
         waitFor("Appearance")

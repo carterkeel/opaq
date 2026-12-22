@@ -84,12 +84,6 @@ interface PlatformBridge {
         get() = "A notification shows while you're sharing"
 
     /**
-     * Shown in Settings → Sharing below the platform's own rows: on iPhones with a Dynamic Island,
-     * how to swipe the blue location pill away ([PillSwipeHint]). Nothing elsewhere.
-     */
-    val sharingHint: (@Composable () -> Unit)? get() = null
-
-    /**
      * The phone's face or fingerprint unlock by name ("Face ID", "Touch ID", "Fingerprint"), or null
      * when the phone has none set up (or it's too old: Android before 11).
      */
