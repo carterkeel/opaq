@@ -283,7 +283,7 @@ class RelayPool(
                 // Only answers to what this relay was asked: a limited relay can't push anything else.
                 is RelayMessage.EventMsg -> if (mutex.withLock { msg.subscriptionId in visible(url) }) onEvent(url, msg.event)
                 is RelayMessage.Ok -> if (!msg.accepted) {
-                    log("relay $host rejected an event")
+                    log("relay $host rejected an event (${RelayReplies.reason(msg.message)})")
                     RelayReplies.publishHoldMillis(msg.message)?.let { hold ->
                         publishHeldUntil = nowMillis() + hold
                         log("relay $host: not sending it updates for ${hold / 60_000} min")
@@ -295,7 +295,7 @@ class RelayPool(
                     synced.update { it - msg.subscriptionId }
                     val hold = RelayReplies.subscriptionHoldMillis(msg.message)
                     heldSubs.update { it + (msg.subscriptionId to nowMillis() + hold) }
-                    log("relay $host closed a subscription (not asking again for ${hold / 60_000} min)")
+                    log("relay $host closed a subscription (${RelayReplies.reason(msg.message)}; not asking again for ${hold / 60_000} min)")
                 }
                 else -> Unit
             }

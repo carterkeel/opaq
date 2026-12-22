@@ -1465,7 +1465,14 @@ class Engine(
             sentTo += c.id
         }
         if (sentTo.isEmpty()) {
-            publishOutcome(if (s.circles.isEmpty()) "Update not sent: no circles" else "Update not sent: no circle is sharing right now")
+            publishOutcome(
+                when {
+                    s.circles.isEmpty() -> "Update not sent: no circles"
+                    // Usually a second or two after (re)connecting, until relays have sent what they hold for the circle key.
+                    s.circles.any { shareStatus(it) == ShareStatus.CHECKING } -> "Update waiting: relays still checking the circle key"
+                    else -> "Update not sent: no circle is sharing right now"
+                },
+            )
             return false
         }
         publishOutcome(if (online) "Updates sent" else "Update not sent: no relay connected")

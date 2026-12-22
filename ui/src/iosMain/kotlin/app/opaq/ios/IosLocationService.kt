@@ -141,6 +141,14 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     /** Holds the location permission Opaq uses, alongside [backgroundSession], as Apple asks. */
     private var serviceSession: CLServiceSession? = null
 
+    /**
+     * iOS said [backgroundSession] was started while Opaq wasn't in use, so it doesn't keep Opaq
+     * running: a new session can only be started from the foreground, and a wake-up or relaunch in the
+     * background gets one that does nothing. Logs (Dec 2026) showed Opaq then frozen for hours from
+     * 10 to 25 s after the phone stopped, before it could send its resting update.
+     */
+    private var sessionRefused = false
+
     /** What iOS last said about [backgroundSession], to log changes only. */
     private var sessionNote: String? = null
 
@@ -286,9 +294,17 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // No fixes for a while means the phone stopped: report it, don't keep saying "Driving".
                 policy.refresh(now)
                 adjustAccuracy()
-                val goingToSleep = !sleeping && canSleep && now >= awakeUntil && policy.shouldSleep(now, if (now < relaunchUntil) MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS else MotionPolicy.SLEEP_AFTER_SECONDS)
+                // Without a working session iOS suspends Opaq 10 to 25 s after it goes still (logs, Dec 2026),
+                // so it sleeps at once, the resting update being the one that says it stopped.
+                val goingToSleep = !sleeping && canSleep && when {
+                    sessionRefused -> policy.shouldSleep(now, after = 0, stillUpdateFirst = false)
+                    now < awakeUntil -> false
+                    else -> policy.shouldSleep(now, if (now < relaunchUntil) MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS else MotionPolicy.SLEEP_AFTER_SECONDS)
+                }
                 // An update that reached no relay is replaced as soon as one would get through, rather
                 // than at the next interval: the relays never saw the missed one.
+                // A drive held through a stop ends here, so the resting update says still, and since when.
+                if (goingToSleep) policy.endStoppedDrive(now)
                 if (!sleeping && (goingToSleep || policy.shouldPublish(now) || (missed && engine.canPublishNow()))) {
                     val battery = batteryPercent()
                     val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
@@ -340,8 +356,20 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         wake.trySend(Unit)
     }
 
-    /** Opaq came to the screen: a sleeping phone starts collecting fixes again. */
-    fun appOpened() = wakeUp("app opened")
+    /**
+     * Opaq came to the screen: a sleeping phone starts collecting fixes again. An awake one whose
+     * session iOS refused (started in the background, [sessionRefused]) gets a new one now, which
+     * iOS accepts from the foreground, rather than sleeping at once while on screen.
+     */
+    fun appOpened() {
+        // The session is held through sleep (#277), so a sleeping phone can wake still holding the refused one.
+        wakeUp("app opened")
+        if (!sessionRefused || publishJob?.isActive != true) return
+        stopBackgroundSession(log = false)
+        startBackgroundSession()
+        awakeUntil = nowSeconds() + MotionPolicy.SLEEP_AFTER_SECONDS
+        engine.diagnostic("Background session: restarted, app opened")
+    }
 
     /**
      * Opaq left the screen. A phone that was woken just by opening the app and is still where it
@@ -384,6 +412,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             else CLServiceSessionAuthorizationRequirementWhenInUse,
         )
         backgroundSession = CLBackgroundActivitySession.backgroundActivitySessionWithQueue(dispatch_get_main_queue()) { d: CLBackgroundActivitySessionDiagnostic? ->
+            sessionRefused = d?.insufficientlyInUse == true
             val note = d?.let {
                 listOfNotNull(
                     "location off for Opaq".takeIf { _ -> it.authorizationDenied },
@@ -408,6 +437,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         serviceSession?.invalidate()
         serviceSession = null
         sessionNote = null
+        sessionRefused = false
     }
 
     /**

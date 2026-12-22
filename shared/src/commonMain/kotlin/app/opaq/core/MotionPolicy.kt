@@ -49,6 +49,9 @@ class MotionPolicy {
     private var slowSince: Long? = null
     private var walkingSince: Long? = null
 
+    /** While a drive is held through a stop, since when the speed has been at a standstill; null otherwise. */
+    private var stoppedSince: Long? = null
+
     /** When the phone's activity became still, on this phone's clock; null while it isn't. */
     private var stillAt: Long? = null
 
@@ -113,17 +116,34 @@ class MotionPolicy {
         if (activity != Activity.DRIVING || raw == Activity.DRIVING) {
             slowSince = null
             walkingSince = null
+            stoppedSince = null
             moveTo(raw, at)
             return
         }
         val slow = slowSince ?: at.also { slowSince = it }
         walkingSince = if (raw == Activity.WALKING) walkingSince ?: at else null
+        stoppedSince = if (raw == Activity.STILL) stoppedSince ?: at else null
         val walkedOff = walkingSince?.let { at - it >= WALK_TAKEOVER_SECONDS } == true
         if (walkedOff || at - slow >= STOP_TAKEOVER_SECONDS) {
             slowSince = null
             walkingSince = null
+            stoppedSince = null
             moveTo(raw, at)
         }
+    }
+
+    /**
+     * Ends a drive held through a stop ([settle]) that has been at a standstill for
+     * [STOPPED_DRIVE_SECONDS], as still since it stopped. For a phone about to sleep at once
+     * ([shouldSleep] with stillUpdateFirst false), so its resting update says it stopped and since when.
+     */
+    fun endStoppedDrive(now: Long) {
+        val since = stoppedSince ?: return
+        if (activity != Activity.DRIVING || now - since < STOPPED_DRIVE_SECONDS) return
+        slowSince = null
+        walkingSince = null
+        stoppedSince = null
+        moveTo(Activity.STILL, since)
     }
 
     private fun moveTo(next: Activity, at: Long) {
@@ -181,10 +201,20 @@ class MotionPolicy {
      * Whether a phone that can sleep while still (iOS, #170) should now: it has been still for
      * [SLEEP_AFTER_SECONDS], its last update said so, and nothing wants a fresh fix. It sends one
      * last update marked with [snapshot]'s `resting` first.
+     *
+     * [after] 0 with [stillUpdateFirst] false is for iOS when the background session didn't take (it was
+     * started while Opaq was off screen): iOS suspends the app 10 to 25 s after it
+     * goes still, so the resting update has to be the one that says it stopped. Then a drive held
+     * through a stop (#155) counts too once it has been at a standstill for [STOPPED_DRIVE_SECONDS]
+     * (parked, or waiting at lights: either way iOS would freeze Opaq there); call [endStoppedDrive]
+     * before the resting update.
      */
-    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS): Boolean {
-        val since = stillAt ?: return false
-        if (activity != Activity.STILL || latest == null || lastPublishAt == null || lastPublishedMoving != false) return false
+    fun shouldSleep(now: Long, after: Long = SLEEP_AFTER_SECONDS, stillUpdateFirst: Boolean = true): Boolean {
+        val stoppedDrive = !stillUpdateFirst && activity == Activity.DRIVING &&
+            stoppedSince?.let { now - it >= STOPPED_DRIVE_SECONDS } == true
+        val since = (if (stoppedDrive) stoppedSince else stillAt) ?: return false
+        if ((activity != Activity.STILL && !stoppedDrive) || latest == null) return false
+        if (stillUpdateFirst && (lastPublishAt == null || lastPublishedMoving != false)) return false
         if (refreshUntil?.let { now <= it } == true || motionHintAt?.let { now - it < HINT_SECONDS } == true) return false
         return now - since >= after
     }
@@ -282,6 +312,12 @@ class MotionPolicy {
 
         /** No fix for this long means the phone has stopped (moving phones get one every few seconds). */
         const val QUIET_SECONDS = 60L
+
+        /**
+         * How long a held drive must be at a standstill before a phone without a working background
+         * session sleeps: iOS froze Opaq 10 to 25 s after the phone stopped (logs, Dec 2026).
+         */
+        const val STOPPED_DRIVE_SECONDS = 5L
 
         /** A phone that can sleep (iOS) does so after being still this long (#170). */
         const val SLEEP_AFTER_SECONDS = 120L
