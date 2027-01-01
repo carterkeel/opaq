@@ -125,6 +125,20 @@ class HistoryTest {
     }
 
     @Test
+    fun turningHistoryOffAndOnRecordsSomeoneStillStraightAway() = runTest {
+        val h = LocationHistory(MemoryHistoryFiles())
+        h.record(key, ben, at(t0, 41.0, Activity.STILL))
+        // An ordinary prune keeps thinning against the last point, which is still stored.
+        h.prune(t0 + 30, keepDays = 7, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 60, 41.0, Activity.STILL))
+        assertEquals(listOf(t0), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
+        // Turned off, then on again a minute later: the next update is the first one kept.
+        h.prune(t0 + 90, keepDays = 0, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 120, 41.0, Activity.STILL))
+        assertEquals(listOf(t0 + 120), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
+    }
+
+    @Test
     fun segmentsFoldShortStopsIntoTheDrive() {
         fun p(t: Long, lat: Double, a: Activity) = HistoryPoint(t0 + t, lat, -87.6, a)
         val points = listOf(

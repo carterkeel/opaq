@@ -408,6 +408,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
                 )
+                if (grow > 0.01f) StatusBarFade(with(density) { barTop.toDp() }, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = grow })
                 if (canStart && grow < 0.99f) {
                     MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET).graphicsLayer { alpha = 1f - grow }) { showAll = true }
                 }

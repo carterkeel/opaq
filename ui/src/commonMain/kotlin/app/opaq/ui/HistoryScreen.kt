@@ -242,6 +242,7 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 HistoryMap(shown, segments, focus, Modifier.fillMaxSize(), darkMap = LocalMapDark.current)
+                if (grow > 0.01f) StatusBarFade(with(LocalDensity.current) { origin.y.toDp() }, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = grow })
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,

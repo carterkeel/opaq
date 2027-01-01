@@ -117,7 +117,9 @@ class LocationHistory(private val files: HistoryFiles) {
             val d = name.substringAfterLast('-').toLongOrNull()
             if (d == null || d < oldest || prefix !in prefixes) files.delete(name)
         }
-        lastKept.keys.retainAll(keepPubkeys)
+        // Forget points whose file is gone too: after history is turned off and on again, someone who
+        // stayed put would otherwise be thinned against a point that no longer exists.
+        lastKept.entries.removeAll { (pubkey, last) -> pubkey !in keepPubkeys || (last != null && day(last.t) < oldest) }
     }
 
     /** The first day kept when keeping [keepDays]; 0 keeps none. */
