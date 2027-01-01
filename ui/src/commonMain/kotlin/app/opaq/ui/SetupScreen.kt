@@ -52,7 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import app.opaq.core.model.AppState
 
@@ -164,8 +170,28 @@ private fun ColumnScope.NameStep(state: AppState, actions: Actions, onNext: () -
         modifier = Modifier.fillMaxWidth(),
     )
     PrimaryButton("Continue", { actions.setName(name); onNext() }, enabled = name.isNotBlank())
-    Spacer(Modifier.height(24.dp))
+    AgeAndTerms()
+    Spacer(Modifier.height(8.dp))
     TextButton(onClick = onRestore) { Text("Restore from a backup") }
+}
+
+/** On the first screen, so it covers setting up from scratch and restoring: the 13+ rule, and links to the terms and policy. */
+@Composable
+private fun AgeAndTerms() {
+    val platform = LocalPlatform.current
+    val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    Text(
+        buildAnnotatedString {
+            append("By setting up Opaq, you confirm you're 13 or older and agree to the ")
+            withLink(LinkAnnotation.Clickable("terms", link) { platform.openUrl(TERMS_URL) }) { append("Terms of use") }
+            append(" and ")
+            withLink(LinkAnnotation.Clickable("privacy", link) { platform.openUrl(PRIVACY_URL) }) { append("Privacy policy") }
+            append(".")
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
