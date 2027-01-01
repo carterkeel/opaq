@@ -64,6 +64,9 @@ object AvatarColors {
         Pair(Color(0xFFD7D7D9), Color(0xFF5C5C5C)), // grey
     )
 
+    /** What a screen reader calls each color in [all]. */
+    val names = listOf("Indigo", "Blue", "Teal", "Green", "Violet", "Purple", "Magenta", "Red", "Gold", "Sand", "Slate", "Gray")
+
     fun defaultIndex(pubkey: String): Int = try {
         (PlatformCrypto.sha256(pubkey.hexToBytes())[0].toInt() and 0xff) % all.size
     } catch (_: Throwable) {

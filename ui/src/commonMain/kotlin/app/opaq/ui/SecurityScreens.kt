@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -145,7 +147,18 @@ fun PinField(value: String, onChange: (String) -> Unit, label: String, modifier:
     )
 }
 
-private fun lockedMessage(until: Long) = "Too many wrong tries. Wait ${(until - epochSeconds()).coerceAtLeast(1)} seconds and try again."
+/** Seconds left until [until], counting down; 0 once it's past. */
+@Composable
+private fun rememberSecondsLeft(until: Long): Long {
+    var left by remember(until) { mutableLongStateOf((until - epochSeconds()).coerceAtLeast(0)) }
+    LaunchedEffect(until) {
+        while (left > 0) {
+            delay(500)
+            left = (until - epochSeconds()).coerceAtLeast(0)
+        }
+    }
+    return left
+}
 
 /**
  * Asks for the PIN when [PinGate.require] is waiting, then runs the action. With face or fingerprint
@@ -158,6 +171,9 @@ fun PinPrompt(gate: PinGate, state: AppState, actions: Actions) {
     val biometricName = platform.biometricName.takeIf { state.pin?.biometrics == true }
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    // Too many wrong tries, here or the last time it asked: how long is left, counting down.
+    var lockedUntil by remember { mutableLongStateOf(state.pin?.lockedUntil ?: 0L) }
+    val locked = rememberSecondsLeft(lockedUntil)
     // One check at a time: taps and the keyboard's Done are ignored until the answer is back.
     var checking by remember { mutableStateOf(false) }
     val tryBiometrics: () -> Unit = tryBiometrics@{
@@ -173,7 +189,7 @@ fun PinPrompt(gate: PinGate, state: AppState, actions: Actions) {
                             gate.pending = null
                             action()
                         }
-                        is PinResult.Locked -> error = lockedMessage(unlocked.until)
+                        is PinResult.Locked -> { error = null; lockedUntil = unlocked.until }
                         is PinResult.Wrong -> Unit
                     }
                 }
@@ -199,7 +215,7 @@ fun PinPrompt(gate: PinGate, state: AppState, actions: Actions) {
                     action()
                 }
                 is PinResult.Wrong -> error = if (result.attemptsLeft > 0) "That's not your PIN. ${result.attemptsLeft} more tries before a short wait." else "That's not your PIN."
-                is PinResult.Locked -> error = lockedMessage(result.until)
+                is PinResult.Locked -> { error = null; lockedUntil = result.until }
             }
         }
     }
@@ -211,20 +227,22 @@ fun PinPrompt(gate: PinGate, state: AppState, actions: Actions) {
         onDismiss = { gate.pending = null },
         confirmEnabled = !checking,
     ) {
-        PinField(pin, { pin = it; error = null }, "PIN", onDone = submit)
+        // Ready to type, unless a face or finger is being asked for first.
+        PinField(pin, { pin = it; error = null }, "PIN", Modifier.focusOnOpen(biometricName == null), onDone = submit)
         if (biometricName != null) TextButton(onClick = tryBiometrics, enabled = !checking) { Text("Use $biometricName") }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        val message = if (locked > 0) "Too many wrong tries. Try again in $locked ${if (locked == 1L) "second" else "seconds"}." else error
+        message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
 /** Two fields for choosing a PIN. [onValid] gets the PIN once both match and it's 4 to 8 digits, else null. */
 @Composable
-fun NewPinFields(onDone: (() -> Unit)? = null, onValid: (String?) -> Unit) {
+fun NewPinFields(onDone: (() -> Unit)? = null, focusFirst: Boolean = false, onValid: (String?) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PinField(pin, { pin = it; onValid(if (it.length >= 4 && it == again) it else null) }, "New PIN (4 to 8 digits)")
+        PinField(pin, { pin = it; onValid(if (it.length >= 4 && it == again) it else null) }, "New PIN (4 to 8 digits)", Modifier.focusOnOpen(focusFirst))
         PinField(again, {
             again = it
             val valid = pin.length >= 4 && pin == it
@@ -285,7 +303,7 @@ fun SetPinSheet(actions: Actions, title: String, onDismiss: () -> Unit) {
         onDismiss = onDismiss,
         confirmEnabled = chosen != null && !saving,
     ) {
-        NewPinFields(onDone = save) { chosen = it }
+        NewPinFields(onDone = save, focusFirst = true) { chosen = it }
     }
 }
 
@@ -395,7 +413,8 @@ fun CircleInfoScreen(state: AppState, me: String, circleId: String, actions: Act
 
         SectionHeader("Who can see you")
         circle.members.filter { it.pubkey != me }.forEach { m ->
-            SettingsRow(avatarFor(state, m.pubkey, me, m.name).name, if (m.pubkey == circle.adminPubkey) "Admin" else null, if (m.pubkey == circle.adminPubkey) AppIcons.Star else AppIcons.Person)
+            val info = avatarFor(state, m.pubkey, me, m.name)
+            SettingsRow(info.name, if (m.pubkey == circle.adminPubkey) "Admin" else null, leading = { Avatar(info, size = 32.dp) })
         }
         if (circle.members.size <= 1) SettingsRow("Nobody else yet", null, AppIcons.Person)
 

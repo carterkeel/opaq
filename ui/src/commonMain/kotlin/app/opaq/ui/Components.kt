@@ -1,5 +1,17 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.animateColorAsState
@@ -159,12 +171,16 @@ fun SettingsRow(
     onClick: (() -> Unit)? = null,
     /** The row sits in something that already has the 24 dp gutter, so it adds none of its own. */
     inGutter: Boolean = false,
+    /** Drawn in the icon's place, up to 32 dp, like someone's picture. */
+    leading: (@Composable () -> Unit)? = null,
+    /** How the row is pressed when it's more than a button ([onClick]), like a switch. */
+    press: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else press)
             .heightIn(min = 56.dp)
             .padding(horizontal = if (inGutter) 0.dp else 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -172,6 +188,10 @@ fun SettingsRow(
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = if (titleColor == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.onSurfaceVariant else titleColor, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(24.dp))
+        } else if (leading != null) {
+            // The text still lines up with the rows that have icons.
+            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { leading() }
+            Spacer(Modifier.width(16.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
@@ -278,7 +298,7 @@ fun ChoiceRow(title: String, subtitle: String? = null, icon: ImageVector? = null
         choiceSpring(),
         label = "choice colour",
     )
-    SettingsRow(title, subtitle, icon, titleColor = tint, onClick = onClick) { SelectedCheck(selected) }
+    SettingsRow(title, subtitle, icon, titleColor = tint, press = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)) { SelectedCheck(selected) }
 }
 
 /** The check at the end of a picked row. It keeps its space either way, so the text never shifts. */
@@ -301,8 +321,9 @@ fun SelectedCheck(selected: Boolean) {
 fun SwitchRow(title: String, subtitle: String?, checked: Boolean, icon: ImageVector? = null, inGutter: Boolean = false, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     val change: (Boolean) -> Unit = { haptics.toggle(it); onChange(it) }
-    SettingsRow(title, subtitle, icon, onClick = { change(!checked) }, inGutter = inGutter) {
-        Switch(checked = checked, onCheckedChange = change)
+    // The whole row is the switch, so a screen reader says its name and whether it's on together.
+    SettingsRow(title, subtitle, icon, inGutter = inGutter, press = Modifier.toggleable(checked, role = Role.Switch, onValueChange = change)) {
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -886,24 +907,36 @@ fun ConfirmSheet(
     }
 }
 
-/** Asks for one line of text in a bottom sheet. */
+/** Puts the cursor in this field, with the keyboard up, when the sheet it's in opens ([enabled]). */
+@Composable
+fun Modifier.focusOnOpen(enabled: Boolean = true): Modifier {
+    val field = remember { FocusRequester() }
+    LaunchedEffect(enabled) { if (enabled) runCatching { field.requestFocus() } }
+    return focusRequester(field)
+}
+
+/** Asks for one line of text in a bottom sheet, its old text selected, ready to type over. */
 @Composable
 fun TextSheet(title: String, label: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf(initial) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val text = field.text
+    val done = { if (text.isNotBlank()) onConfirm(text.trim()) }
     ConfirmSheet(
         title = title,
         text = null,
         confirm = confirm,
-        onConfirm = { if (text.isNotBlank()) onConfirm(text.trim()) },
+        onConfirm = done,
         onDismiss = onDismiss,
     ) {
         OutlinedTextField(
-            value = text,
-            onValueChange = { text = it.take(40) },
+            value = field,
+            onValueChange = { v -> field = if (v.text.length <= 40) v else v.copy(text = v.text.take(40)) },
             label = { Text(label) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { done() }),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusOnOpen(),
         )
     }
 }
