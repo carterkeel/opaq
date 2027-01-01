@@ -41,6 +41,8 @@ import app.opaq.core.model.AppState
 import app.opaq.core.model.MembershipChange
 import app.opaq.core.model.Precision
 import app.opaq.core.model.SecurityEventType
+import app.opaq.core.model.sharingCircles
+import app.opaq.core.model.sharingWithCount
 
 /**
  * Shown instead of everything else when saved data exists but can't be read. Nothing is shared
@@ -430,9 +432,9 @@ fun CircleInfoScreen(state: AppState, me: String, circleId: String, actions: Act
 /** "You're still sharing your location": who sees it, how precisely, keep or stop. Swiping it away decides nothing. */
 @Composable
 fun ConsentSheet(state: AppState, me: String, actions: Actions, onDismiss: () -> Unit) {
-    // Only circles you've started sharing with: a circle joined but not yet confirmed sees nothing.
-    val sharingWith = state.circles.filter { it.confirmed }
-    val people = sharingWith.flatMap { c -> c.members.map { it.pubkey } }.filter { it != me }.toSet().size
+    // Only circles that get your location: one joined but not yet confirmed, or paused, sees nothing.
+    val sharingWith = state.sharingCircles()
+    val people = state.sharingWithCount(me)
     ConfirmSheet(
         title = "You're sharing your location",
         text = "With $people ${if (people == 1) "person" else "people"}. Check this is still what you want.",

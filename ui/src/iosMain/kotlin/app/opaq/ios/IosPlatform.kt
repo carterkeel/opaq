@@ -156,12 +156,16 @@ class IosPlatform(private val location: IosLocationService) : PlatformBridge {
             if (hasAlways) null else "Open",
             icon = AppIcons.Clock,
             brief = if (hasAlways) "Allowed" else "Keeps sharing when Opaq is closed",
-        ) {
-            NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let {
-                UIApplication.sharedApplication.openURL(it, options = emptyMap<Any?, Any>(), completionHandler = null)
-            }
-        },
+            onAction = ::openAppSettings,
+        ),
     )
+
+    /** Opaq's page in the iPhone's Settings, where location access is. */
+    fun openAppSettings() {
+        NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let {
+            UIApplication.sharedApplication.openURL(it, options = emptyMap<Any?, Any>(), completionHandler = null)
+        }
+    }
 
     private fun keyWindow(): UIWindow? = UIApplication.sharedApplication.connectedScenes
         .filterIsInstance<UIWindowScene>()

@@ -35,6 +35,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,7 +100,7 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
     val gate = LocalPinGate.current
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     var directions by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
 

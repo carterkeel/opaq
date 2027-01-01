@@ -30,10 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -88,6 +88,8 @@ fun OpaqScreens(
     platform: PlatformBridge,
     hasLocationPermission: Boolean,
     onRequestLocation: () -> Unit,
+    /** Like [onRequestLocation], for asking without a tap: it may show the system's prompt but never leaves the app. */
+    onAskLocation: () -> Unit = onRequestLocation,
     sharingSettings: List<SettingItem>,
     incomingLink: String?,
     onLinkHandled: () -> Unit,
@@ -101,9 +103,11 @@ fun OpaqScreens(
     val relayStatus by engine.relayStatus.collectAsStateWithLifecycle()
     val me = engine.myPubkey
 
-    val stack = remember { mutableStateListOf<Route>(Route.Home) }
+    val stack = rememberSaveable(saver = ScreenStack.Saver) { ScreenStack() }
+    // What each open screen remembers (text typed, the step it's on), kept while another is over it.
+    val screenStates = rememberSaveableStateHolder()
     // Reopen on the circle you last looked at.
-    var selectedCircle by remember { mutableStateOf(state.lastCircleId) }
+    var selectedCircle by rememberSaveable { mutableStateOf(state.lastCircleId) }
     val selectCircle: (String) -> Unit = { selectedCircle = it; actions.setLastCircle(it) }
     // First-run setup shows for new installs. Existing installs that already have circles skip it.
     // Recomputed when unreadable saved state is resolved (a fresh start goes through setup). Saved,
@@ -112,9 +116,9 @@ fun OpaqScreens(
     val needsSetup = rememberSaveable(recovery) { !state.setupDone && state.circles.isEmpty() }
     LaunchedEffect(recovery) { if (recovery == null && !needsSetup && !state.setupDone) actions.setSetupDone() }
     val showSetup = needsSetup && !state.setupDone
-    fun push(r: Route) { stack.add(r) }
-    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
-    fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun push(r: Route) = stack.push(r)
+    fun pop() = stack.pop().forEach { screenStates.removeState(it.id) }
+    fun home() = stack.home().forEach { screenStates.removeState(it.id) }
     // A long link holds the whole invite; a short one (#195) is looked up on the relays by the join screen.
     fun joinRoute(text: String, scanned: Boolean = false): Route.Join {
         val invite = InviteLinks.decode(text)
@@ -156,13 +160,13 @@ fun OpaqScreens(
 
     // Ask once as soon as there's a circle to share with (setup asks on its own last step).
     LaunchedEffect(state.circles.isNotEmpty(), showSetup) {
-        if (!showSetup && state.circles.isNotEmpty() && state.sharing && !hasLocationPermission) onRequestLocation()
+        if (!showSetup && state.circles.isNotEmpty() && state.sharing && !hasLocationPermission) onAskLocation()
     }
 
     PlatformBackHandler(enabled = stack.size > 1) { pop() }
 
     // Once a month while sharing: who sees you, keep or stop.
-    var consentShown by remember { mutableStateOf(false) }
+    var consentShown by rememberSaveable { mutableStateOf(false) }
     val consentDue = recovery == null && !showSetup && state.sharing && actions.consentDue()
 
     // Dark maps after sunset where you are, unless Settings → Appearance → Map says otherwise.
@@ -195,6 +199,7 @@ fun OpaqScreens(
                                 onRestore = { push(Route.Restore) },
                                 onCircleCreated = selectCircle,
                                 backgroundSettings = sharingSettings,
+                                covered = stack.size > 1,
                             )
                           }
                         }
@@ -224,13 +229,14 @@ fun OpaqScreens(
                     AnimatedContent(
                         targetState = stack.toList(),
                         transitionSpec = { slideTransition(rtl) },
-                        contentKey = { it.last() },
+                        contentKey = { it.last().id },
                         // Every route, Home included, fills the screen. Otherwise the container
                         // would grow out of nothing and screens would seem to open from the middle.
                         modifier = Modifier.fillMaxSize(),
                         label = "screens",
-                    ) { routes ->
-                        when (val route = routes.last()) {
+                    ) { screens ->
+                      screenStates.SaveableStateProvider(screens.last().id) {
+                        when (val route = screens.last().route) {
                             Route.Home -> Box(Modifier.fillMaxSize()) // empty: the always-composed home shows through
                             else -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                                 // A profile draws its map up behind the status bar and keeps clear of it itself.
@@ -273,6 +279,7 @@ fun OpaqScreens(
                                 }
                             }
                         }
+                      }
                     }
                     PinPrompt(pinGate, state, actions)
                     if (consentDue && !consentShown) ConsentSheet(state, me, actions) { consentShown = true }
@@ -320,11 +327,11 @@ private fun Route.edge(): Edge = when (this) {
  * end edge the old screen slides out the other way at the same speed. From the bottom the new
  * screen rises over the old one, which stays put.
  */
-private fun AnimatedContentTransitionScope<List<Route>>.slideTransition(rtl: Boolean): ContentTransform {
+private fun AnimatedContentTransitionScope<List<Screen>>.slideTransition(rtl: Boolean): ContentTransform {
     val forward = targetState.size >= initialState.size
     val end = if (rtl) -1 else 1
     // The screen on top (the one opening or closing) decides the direction.
-    val edge = (if (forward) targetState else initialState).last().edge()
+    val edge = (if (forward) targetState else initialState).last().route.edge()
     return when {
         edge == Edge.Bottom && forward ->
             slideInVertically(screenSlideSpec) { it }

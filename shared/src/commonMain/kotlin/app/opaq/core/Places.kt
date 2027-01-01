@@ -3,6 +3,9 @@ package app.opaq.core
 import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.Place
 import app.opaq.core.model.Precision
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.log2
 import kotlin.math.max
 
 /**
@@ -24,6 +27,12 @@ object PlaceAlerts {
 
     /** Leaving needs this much past the edge (or the fix's accuracy, if worse), so GPS wobble at the edge doesn't fire. */
     const val EDGE_METERS = 25.0
+
+    /** The map zoom (512 dp tiles) at which an area of [radius] meters round [lat] is [acrossDp] wide. */
+    fun zoomFor(lat: Double, radius: Double, acrossDp: Double): Double {
+        val metersPerDp = radius * 2 / acrossDp.coerceAtLeast(1.0)
+        return log2(40_075_016.686 * cos(lat * PI / 180) / (512.0 * metersPerDp)).coerceIn(2.0, 18.0)
+    }
 
     enum class Change { ARRIVED, LEFT, NONE }
 

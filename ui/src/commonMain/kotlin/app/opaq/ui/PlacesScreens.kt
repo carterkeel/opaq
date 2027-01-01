@@ -85,6 +85,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -179,25 +180,28 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ?: state.locations.values.flatMap { it.values }.firstOrNull()?.let { it.lat to it.lon }
             ?: (0.0 to 0.0)
     }
-    var at by remember { mutableStateOf(start) }
+    var at by rememberSaveable { mutableStateOf(start) }
     // The person the place was last put on, and the name that filled in for them (replaced if you
     // pick someone else, kept once you've typed your own).
-    var picked by remember { mutableStateOf<String?>(null) }
-    var autoName by remember { mutableStateOf<String?>(null) }
-    var jump by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var radius by remember { mutableDoubleStateOf(existing?.radius ?: PlaceAlerts.DEFAULT_RADIUS) }
-    var circleId by remember { mutableStateOf(existing?.circleId) }
-    var onArrive by remember { mutableStateOf(existing?.onArrive ?: true) }
-    var onLeave by remember { mutableStateOf(existing?.onLeave ?: false) }
-    var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    var autoName by rememberSaveable { mutableStateOf<String?>(null) }
+    var jump by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+    var radius by rememberSaveable { mutableDoubleStateOf(existing?.radius ?: PlaceAlerts.DEFAULT_RADIUS) }
+    var circleId by rememberSaveable { mutableStateOf(existing?.circleId) }
+    var onArrive by rememberSaveable { mutableStateOf(existing?.onArrive ?: true) }
+    var onLeave by rememberSaveable { mutableStateOf(existing?.onLeave ?: false) }
+    var enabled by rememberSaveable { mutableStateOf(existing?.enabled ?: true) }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current
     // What the screen opened with, so leaving with changes can ask first.
-    val initial = remember { Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled) }
+    val initialAt = rememberSaveable { start }
+    val initial = remember {
+        existing ?: Place("", "", initialAt.first, initialAt.second, PlaceAlerts.DEFAULT_RADIUS, null, onArrive = true, onLeave = false, enabled = true)
+    }
     val current = Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled)
     val changed = current != initial
     val leave: () -> Unit = { if (changed && !saving) { confirmLeave = true } else { onBack() } }
@@ -224,7 +228,9 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     // The Location step's map can grow to full screen, like the history map.
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var mapSlot by remember { mutableStateOf<Rect?>(null) }
-    var fullMap by remember { mutableStateOf(false) }
+    // The square's whole width. [mapSlot] is only the part on screen, which is nothing as the step slides in.
+    var mapWidth by remember { mutableIntStateOf(0) }
+    var fullMap by rememberSaveable { mutableStateOf(false) }
     val canStartAny = starts.any { !it.approximate }
     val grow by animateFloatAsState(
         if (fullMap && mapSlot != null) 1f else 0f,
@@ -236,7 +242,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     val steps = remember(state.circles.size) {
         PlaceStep.entries.filter { it != PlaceStep.CIRCLE || state.circles.size > 1 }
     }
-    var stepIndex by remember { mutableIntStateOf(0) }
+    var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val step = steps[stepIndex.coerceIn(0, steps.lastIndex)]
     val last = stepIndex >= steps.lastIndex
     val stepDone = when (step) {
@@ -308,7 +314,10 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     Box(
                         Modifier.weight(1f, fill = false).then(Gutter).fillMaxWidth().aspectRatio(1f)
                             .clip(RoundedCornerShape(MAP_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .onGloballyPositioned { here -> root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) } },
+                            .onGloballyPositioned { here ->
+                                mapWidth = here.size.width
+                                root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) }
+                            },
                     )
                     DisposableEffect(Unit) { onDispose { mapSlot = null } }
                     Spacer(Modifier.height(8.dp))
@@ -360,7 +369,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         // the history map). It follows its square as the steps slide.
         val from = mapSlot
         val whole = root
-        if (from != null && whole != null) {
+        if (from != null && whole != null && mapWidth > 0) {
             // Full screen means the whole window, under the status bar and home indicator too. The
             // screen's root sits inside them, so the map is placed by where the window's corners are.
             val density = LocalDensity.current
@@ -383,6 +392,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ) {
                 PlacePickerMap(
                     at.first, at.second, radius, LocalMapDark.current,
+                    frame = with(density) { mapWidth.toDp() },
                     onPick = { lat, lon -> at = lat to lon; picked = null },
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
