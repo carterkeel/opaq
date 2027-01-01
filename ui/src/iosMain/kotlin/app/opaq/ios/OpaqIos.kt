@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import platform.CoreLocation.kCLAuthorizationStatusDenied
 import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.Platform
@@ -338,7 +339,9 @@ private fun IosRoot() {
             scope = app.scope,
             platform = platform,
             hasLocationPermission = location.hasPermission,
-            onRequestLocation = location::requestPermission,
+            // iOS asks once. After a refusal only its Settings can turn location on, so a tap goes there.
+            onRequestLocation = { if (authorization == kCLAuthorizationStatusDenied) platform.openAppSettings() else location.requestPermission() },
+            onAskLocation = location::requestPermission,
             sharingSettings = sharingSettings,
             incomingLink = link,
             onLinkHandled = { app.incomingLink.value = null },

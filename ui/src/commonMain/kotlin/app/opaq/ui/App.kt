@@ -88,6 +88,8 @@ fun OpaqScreens(
     platform: PlatformBridge,
     hasLocationPermission: Boolean,
     onRequestLocation: () -> Unit,
+    /** Like [onRequestLocation], for asking without a tap: it may show the system's prompt but never leaves the app. */
+    onAskLocation: () -> Unit = onRequestLocation,
     sharingSettings: List<SettingItem>,
     incomingLink: String?,
     onLinkHandled: () -> Unit,
@@ -156,7 +158,7 @@ fun OpaqScreens(
 
     // Ask once as soon as there's a circle to share with (setup asks on its own last step).
     LaunchedEffect(state.circles.isNotEmpty(), showSetup) {
-        if (!showSetup && state.circles.isNotEmpty() && state.sharing && !hasLocationPermission) onRequestLocation()
+        if (!showSetup && state.circles.isNotEmpty() && state.sharing && !hasLocationPermission) onAskLocation()
     }
 
     PlatformBackHandler(enabled = stack.size > 1) { pop() }
