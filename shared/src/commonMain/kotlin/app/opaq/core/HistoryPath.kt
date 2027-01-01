@@ -118,7 +118,7 @@ object HistoryPath {
         val flat = Flat(clean.first().let { GeoPoint(it.lat, it.lon) })
         val roads = map.roads.filter { if (profile.walking) it.walkable else it.drivable }.map { it.points }
         val water = Water(map.water, flat)
-        val graph = RoadGraph(roads, flat)
+        val graph = RoadGraph(roads, flat, clean.map { GeoPoint(it.lat, it.lon) })
 
         // Recorded runs, and between each pair whether a gap may be estimated (true) or left empty.
         val runs = mutableListOf(mutableListOf(clean[0]))
@@ -437,14 +437,18 @@ internal class Water(polygons: List<List<List<GeoPoint>>>, private val flat: Fla
  */
 internal object RoadRoute {
     fun find(from: GeoPoint, to: GeoPoint, roads: List<List<GeoPoint>>, attachMeters: Double, maxMeters: Double): List<GeoPoint>? =
-        if (roads.isEmpty()) null else RoadGraph(roads, Flat(from)).route(from, to, attachMeters, maxMeters)
+        if (roads.isEmpty()) null else RoadGraph(roads, Flat(from), listOf(from, to), attachMeters).route(from, to, attachMeters, maxMeters)
 }
 
 /**
  * The roads on screen as a network, built once and asked for many routes: nodes are road points,
  * merged when within [JOIN_METERS] of each other (where roads meet), edges the road between them.
+ *
+ * Routes start and end near [path] (within [reach] metres of the box around it), so only the pieces
+ * of road there are kept in the lookup grid; a route between them can still use any road. Zoomed out,
+ * the map's roads run for hundreds of kilometres, and a grid of all of them filled the phone's memory.
  */
-internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat) {
+internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat, path: List<GeoPoint>, reach: Double = REACH_METERS) {
     private val nx = ArrayList<Double>()
     private val ny = ArrayList<Double>()
     private val edges = ArrayList<MutableList<Pair<Int, Double>>>()
@@ -453,8 +457,17 @@ internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat) {
     private val nodeGrid = HashMap<Long, MutableList<Int>>()
     /** Segments by [SEG_CELL] cell, so finding the road near a point doesn't look at every road. */
     private val segGrid = HashMap<Long, MutableList<Int>>()
+    /** The cells routes can start or end in: the box around the path. */
+    private val cellsX: LongRange
+    private val cellsY: LongRange
+
+    /** How many grid entries there are, for tests: it has to stay small however far out the map is. */
+    internal val gridSize get() = segGrid.values.sumOf { it.size }
 
     init {
+        val at = path.map { flat.xy(it.lat, it.lon) }
+        cellsX = if (at.isEmpty()) LongRange.EMPTY else cellOf(at.minOf { it.first } - reach, SEG_CELL)..cellOf(at.maxOf { it.first } + reach, SEG_CELL)
+        cellsY = if (at.isEmpty()) LongRange.EMPTY else cellOf(at.minOf { it.second } - reach, SEG_CELL)..cellOf(at.maxOf { it.second } + reach, SEG_CELL)
         for (road in roads) {
             var prev = -1
             for (p in road) {
@@ -489,9 +502,19 @@ internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat) {
         edges[b] += a to w
         val s = segA.size
         segA += a; segB += b
-        val x0 = cellOf(min(nx[a], nx[b]), SEG_CELL); val x1 = cellOf(max(nx[a], nx[b]), SEG_CELL)
-        val y0 = cellOf(min(ny[a], ny[b]), SEG_CELL); val y1 = cellOf(max(ny[a], ny[b]), SEG_CELL)
-        for (cx in x0..x1) for (cy in y0..y1) segGrid.getOrPut(key(cx, cy)) { mutableListOf() } += s
+        // Only the cells the segment runs through, column by column, not its whole bounding box: a long
+        // diagonal piece of motorway 50 km each way has a million cells in its box.
+        val (l, r) = if (nx[a] <= nx[b]) a to b else b to a
+        val slope = if (nx[r] > nx[l]) (ny[r] - ny[l]) / (nx[r] - nx[l]) else 0.0
+        val x0 = max(cellOf(nx[l], SEG_CELL), cellsX.first); val x1 = min(cellOf(nx[r], SEG_CELL), cellsX.last)
+        for (cx in x0..x1) {
+            // Where the segment enters and leaves this column (a vertical one is all in one column).
+            val enters = if (cx * SEG_CELL <= nx[l]) ny[l] else ny[l] + slope * (cx * SEG_CELL - nx[l])
+            val leaves = if ((cx + 1) * SEG_CELL >= nx[r]) ny[r] else ny[l] + slope * ((cx + 1) * SEG_CELL - nx[l])
+            val y0 = max(cellOf(min(enters, leaves) - EDGE_METERS, SEG_CELL), cellsY.first)
+            val y1 = min(cellOf(max(enters, leaves) + EDGE_METERS, SEG_CELL), cellsY.last)
+            for (cy in y0..y1) segGrid.getOrPut(key(cx, cy)) { mutableListOf() } += s
+        }
     }
 
     private class Attach(val a: Int, val b: Int, val x: Double, val y: Double, val dist: Double)
@@ -571,6 +594,10 @@ internal class RoadGraph(roads: List<List<GeoPoint>>, private val flat: Flat) {
     private companion object {
         const val JOIN_METERS = 3.0
         const val SEG_CELL = 50.0
+        /** Further than any route's ends are from the recorded path: snapping and attaching, with room. */
+        const val REACH_METERS = 200.0
+        /** Float error allowed for where a segment crosses from one cell to the next. */
+        const val EDGE_METERS = 0.01
     }
 
     /** A binary heap of (node, priority): Kotlin's common library has no priority queue. */

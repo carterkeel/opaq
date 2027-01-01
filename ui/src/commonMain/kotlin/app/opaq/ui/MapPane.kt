@@ -58,6 +58,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.unit.DpOffset
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -666,11 +668,14 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
     var pathMap by remember { mutableStateOf(PathMap.EMPTY) }
     var lines by remember { mutableStateOf(NO_FEATURES) }
     var linesFrom by remember { mutableStateOf<Long?>(null) }
+    // A cancelled drawing only stops at the next stretch, so the one replacing it waits for that:
+    // otherwise several run side by side while someone keeps zooming, each with its own roads.
+    val drawing = remember { Mutex() }
     LaunchedEffect(segments, pathMap) {
         // Another day: take the old one's path away now rather than leave it up while this one is drawn.
         val from = segments.firstOrNull()?.start
         if (from != linesFrom) lines = NO_FEATURES
-        lines = withContext(Dispatchers.Default) { historyLines(segments, pathMap) }
+        lines = drawing.withLock { withContext(Dispatchers.Default) { historyLines(segments, pathMap) } }
         linesFrom = from
     }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }

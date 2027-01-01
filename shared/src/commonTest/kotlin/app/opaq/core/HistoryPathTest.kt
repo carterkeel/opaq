@@ -189,4 +189,33 @@ class HistoryPathTest {
         assertTrue(corner < 3.0, "the turn should go through the junction, came within $corner m")
         line.forEach { p -> assertTrue(offLine(p, listOf(at(0.0, 400.0), at(0.0, 0.0), at(400.0, 0.0))) < 3.0, "the line keeps to the streets") }
     }
+
+    /** Zoomed out, the roads on screen run for hundreds of km. The lookup grid used to take every cell
+     *  in each piece's bounding box, and the app ran out of memory while pinching the history map. */
+    @Test
+    fun zoomedOutRoadsDontFillMemory() {
+        val roads = (-20..20).map { i -> listOf(at(-200_000.0, -200_000.0 + i * 5_000), at(200_000.0, 200_000.0 + i * 5_000)) }
+        val path = listOf(at(0.0, 0.0), at(3_000.0, 3_000.0))
+        val graph = RoadGraph(roads, Flat(path.first()), path)
+        assertTrue(graph.gridSize < 1_000, "only road near the path is looked up, not ${graph.gridSize} cells")
+        // A path that long itself still takes only the cells its roads run through.
+        val long = RoadGraph(roads, Flat(path.first()), listOf(at(-50_000.0, -50_000.0), at(50_000.0, 50_000.0)))
+        assertTrue(long.gridSize < 200_000, "${long.gridSize} cells")
+    }
+
+    @Test
+    fun longDiagonalRoadsAreStillFound() {
+        // Steep, shallow, vertical, level and backwards: a point anywhere along each is on it.
+        val ends = listOf(at(900.0, 7_000.0), at(7_000.0, 900.0), at(0.0, 7_000.0), at(7_000.0, 0.0), at(-6_000.0, 4_000.0), at(-3_000.0, -7_000.0))
+        for (end in ends) {
+            val start = at(0.0, 0.0)
+            fun along(t: Double) = GeoPoint(start.lat + (end.lat - start.lat) * t, start.lon + (end.lon - start.lon) * t)
+            for (k in 0 until 200) {
+                val a = along(k / 200.0)
+                val b = along((k + 1) / 200.0)
+                val route = RoadRoute.find(a, b, listOf(listOf(start, end)), attachMeters = 1.0, maxMeters = 100.0)
+                assertTrue(route != null, "no road found at $k of 200 towards $end")
+            }
+        }
+    }
 }
