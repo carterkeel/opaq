@@ -88,7 +88,7 @@ private fun activityColor(a: Activity): Color = Color(("FF" + activityColorHex(a
 fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit) {
     val member = state.circles.firstOrNull { it.id == circleId }?.members?.firstOrNull { it.pubkey == pubkey }
     val name = avatarFor(state, pubkey, me, member?.name ?: "").name
-    val today = remember { localDayStart(epochSeconds()) }
+    val today = rememberToday()
     var day by rememberSaveable { mutableLongStateOf(today) }
     val nextDay = localDayStart(day + 25 * 3600)
     val oldest = localDayStart(epochSeconds() - (state.historyDays - 1).coerceAtLeast(0) * 86_400L)
@@ -313,6 +313,10 @@ private fun SegmentRow(seg: HistorySegment, selected: Boolean, onClick: () -> Un
         }
     }
 }
+
+/** When today started. Moves on at midnight while a screen stays open, so "Today" never means yesterday. */
+@Composable
+internal fun rememberToday(): Long = localDayStart(rememberNow())
 
 /** Settings: how long this phone keeps location history. Keeping more needs the PIN. */
 @OptIn(ExperimentalMaterial3Api::class)
