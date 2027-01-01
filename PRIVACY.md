@@ -4,7 +4,7 @@ Opaq has no server, and every location, name, photo and battery level is end-to-
 
 ## Relays
 
-Phones exchange encrypted messages through public [Nostr](https://nostr.com) relays (four by default; you can change them in Settings, Privacy). A relay operator **can** see:
+Phones exchange encrypted messages through public [Nostr](https://nostr.com) relays (four by default; you can change them in Settings, Connection). A relay operator **can** see:
 
 | What | Details |
 | --- | --- |
@@ -18,7 +18,7 @@ A relay **can't** see where you are, your name or photo, who sent a message (mes
 
 Things that help:
 
-- **Connect through Tor** (Android, Settings, Privacy; needs the Orbot app). Relays then see a Tor exit address instead of yours. If Orbot isn't running, nothing connects: it never falls back to a direct connection. Tor hides your IP; it doesn't stop a relay from linking the tags one connection asks for.
+- **Connect through Tor** (Android, Settings, Connection; needs the Orbot app). Relays then see a Tor exit address instead of yours. If Orbot isn't running, Opaq connects to no relays: it never falls back to a direct connection. Tor hides your IP; it doesn't stop a relay from linking the tags one connection asks for.
 - **Approximate location** for a circle (Settings, Circles). It's applied before encryption, so it protects you from everyone, including the people in the circle.
 - **Choosing relays you trust.** Relays only ever get encrypted data, but fewer, trusted relays mean fewer operators who see the metadata above.
 
@@ -39,7 +39,7 @@ Map tiles come from [OpenFreeMap](https://openfreemap.org). Opening the app load
 
 ## Invite links
 
-An invite link contains your name, the circle's name, your relays, your public key and a one-time secret. Whatever app carries the link (a chat app, email) can read it. Scanning the QR code in person avoids that. Shared links open a static page on GitHub Pages that hands the invite to the app. The invite is in the part after `#`, which browsers never send, so GitHub only sees that someone opened an invite page, from which IP address. Links are signed, so they can't be changed on the way, and someone who joins from a link has to type in your device code, which you read out to them.
+Most invites are short links, which hold only a one-time secret and a fingerprint of your key. The details (your name, the circle's name, your relays and your public key) are encrypted with that secret and published to your relays, marked to expire a day after the invite does; a relay can't read them. A long link, used for older versions or when you use none of the default relays, contains the details itself. Either way, whatever app carries the link (a chat app, email) could use it to read them. Scanning the QR code in person avoids that. Shared links open a static page on GitHub Pages that hands the invite to the app. The invite is in the part after `#`, which browsers never send, so GitHub only sees that someone opened an invite page, from which IP address. Links are signed, so they can't be changed on the way, and the join screen shows your device code so the person joining can check it with you. They can also join without checking, and then you aren't marked as verified.
 
 ## Location history
 
