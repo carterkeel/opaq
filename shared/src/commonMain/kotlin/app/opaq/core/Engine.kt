@@ -213,7 +213,10 @@ class Engine(
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 16)
 
-    /** Things worth a notification: someone joined or left a circle. The platform shows them. */
+    /**
+     * Things worth a notification: someone wants to join, joined or left a circle, or you were let
+     * in or taken out. The platform shows them.
+     */
     val notices: SharedFlow<Notice> = _notices.asSharedFlow()
 
     /** Until when the last correct PIN entry authorizes sensitive actions (memory only). */
@@ -908,6 +911,17 @@ class Engine(
         pool.publish(DirectMessages.seal(identity, invite.k, body, now(), inbox ?: invite.k, inviteSecret = secret), alsoTo = if (keepRelays) emptyList() else extra)
     }
 
+    /**
+     * Stops waiting to be let into a circle. Nothing is sent: if the inviter approves later anyway,
+     * this phone ignores it, and opening the same invite again asks again.
+     */
+    suspend fun cancelJoin(circleId: String) {
+        val p = state.value.pendingJoins.firstOrNull { it.circleId == circleId } ?: return
+        update { s -> s.copy(pendingJoins = s.pendingJoins.filterNot { it.circleId == circleId }) }
+        if (p.relays.isNotEmpty()) applyRelayScopes()
+        refreshSubscriptions()
+    }
+
     /** Clears the message about a join that was turned away. */
     suspend fun dismissJoinRefusal(circleId: String) = update { s -> s.copy(joinRefusals = s.joinRefusals.filterNot { it.circleId == circleId }) }
 
@@ -1026,8 +1040,16 @@ class Engine(
         forgetCircle(circleId)
     }
 
+    /**
+     * Drops a circle from this phone. Its open invites stop working first: they're kept, cancelled,
+     * until they'd be pruned anyway, so this phone still tells anyone who tries one. People already
+     * waiting to be let in are told too, since nobody here can approve them any more.
+     */
     private suspend fun forgetCircle(circleId: String) {
+        cancelInvites(circleId)
+        var waiting = emptyList<JoinRequest>()
         update { s ->
+            waiting = s.joinRequests.filter { it.circleId == circleId }
             s.copy(
                 circles = s.circles.filterNot { it.id == circleId },
                 locations = s.locations - circleId,
@@ -1039,8 +1061,13 @@ class Engine(
                 placeInside = s.placeInside.filterKeys { id -> s.places.none { it.id == id && it.circleId == circleId } },
             )
         }
+        waiting.forEach { sendRefusal(circleId, it.pubkey, it.secret, JoinRefusedBody.CANCELLED, kem = it.kem) }
         refreshSubscriptions()
     }
+
+    /** Stops every open invite this phone made for a circle. */
+    private suspend fun cancelInvites(circleId: String) =
+        state.value.invites.filter { it.circleId == circleId && !it.cancelled }.forEach { cancelInvite(it.secret) }
 
     // -----------------------------------------------------------------------------------------
     // Keys (protocol v2)
@@ -1332,6 +1359,8 @@ class Engine(
         val old = identity
         val fresh = KeyPair.generate()
         state.value.circles.forEach { c ->
+            // Invites are signed by the old identity, so they end with it.
+            cancelInvites(c.id)
             if (c.adminPubkey == old.publicHex) {
                 val members = c.members.map { if (it.pubkey == old.publicHex) Member(fresh.publicHex, it.name) else it }
                 // Jump far ahead, so a copy of the old identity rotating weekly can't land on the
@@ -1928,9 +1957,13 @@ class Engine(
         }
         // Decided inside the update, so two requests at once can't both take the last use.
         var refusal: String? = null
+        var added: JoinRequest? = null
         update { st ->
             val inv = st.invites.firstOrNull { it.secret == invite.secret } ?: return@update st
             refusal = when {
+                // The circle is gone from this phone (left, deleted, or removed from it), so nobody
+                // here can let them in.
+                st.circles.none { it.id == inv.circleId } -> JoinRefusedBody.CANCELLED
                 // They asked before and were turned down (a repeat, or trying the same link again).
                 body.from in inv.usedBy -> JoinRefusedBody.DENIED
                 inv.cancelled -> JoinRefusedBody.CANCELLED
@@ -1940,6 +1973,7 @@ class Engine(
             }
             if (refusal != null) return@update st
             val req = JoinRequest(PlatformCrypto.randomBytes(8).toHex(), body.circle, body.from, cleanName(body.name), now(), secret = inv.secret.takeIf { inv.v >= 2 }, kem = validKem(body.kem))
+            added = req
             val usedBy = inv.usedBy + body.from
             st.copy(
                 joinRequests = st.joinRequests + req,
@@ -1949,7 +1983,20 @@ class Engine(
         refusal?.let { reason ->
             if (refusalAllowed(body.from)) sendRefusal(invite.circleId, body.from, invite.secret.takeIf { invite.v >= 2 }, reason, kem = body.kem)
         }
+        added?.let { req ->
+            // One title per circle, so a later request replaces the notification instead of adding one.
+            if (joinNoticeLimit.allow(req.pubkey, now())) {
+                _notices.tryEmit(Notice("Someone wants to join ${existing?.name.orEmpty()}", "${req.name.ifBlank { "Someone" }} is waiting for you to let them in."))
+            }
+        }
     }
+
+    /**
+     * Notifications about join requests: one per person an hour and [MAX_JOIN_NOTICES_PER_HOUR] in
+     * all, on top of each invite's own limit, since anyone holding a link can send requests. Every
+     * request still shows in the app.
+     */
+    private val joinNoticeLimit = ReplyLimit(3600, MAX_JOIN_NOTICES_PER_HOUR)
 
     /**
      * Replies to join requests that can't go ahead are rate-limited: one per person per
@@ -2044,7 +2091,10 @@ class Engine(
         // afterwards would then be too big for anyone's phone to accept (#205).
         if (!fromAdmin && members.size > MAX_MEMBERS) return
         if (members.none { it.pubkey == myPubkey }) {
-            if (fromAdmin) forgetCircle(rc.id)
+            if (fromAdmin && existing != null) {
+                forgetCircle(rc.id)
+                notifyOut(existing, deleted = false)
+            }
             return
         }
         val rotated = existing != null && rc.epoch > existing.epoch
@@ -2096,6 +2146,7 @@ class Engine(
         }
         if (pending != null && pending.relays.isNotEmpty()) applyRelayScopes()
         refreshSubscriptions()
+        if (existing == null) _notices.tryEmit(Notice("You're in ${rc.name}", "Nobody there sees where you are until you tap Start sharing."))
         val approver = members.firstOrNull { it.pubkey == from }?.name ?: oldMembers.firstOrNull { it.pubkey == from }?.name
         joined.filter { it.pubkey != myPubkey }.forEach {
             _notices.tryEmit(Notice("${it.name.ifBlank { "Someone" }} joined ${rc.name}", approver?.let { a -> "Approved by $a" } ?: "They can now see where you are in ${rc.name}."))
@@ -2232,6 +2283,15 @@ class Engine(
         // epoch + 1) would otherwise throw us out again.
         if (body.ts < circle.adminRosterTs) return
         forgetCircle(circle.id)
+        notifyOut(circle, body.deleted)
+    }
+
+    /** The admin took us out of [circle], or deleted it. Once: the circle is gone, so a repeat finds nothing. */
+    private fun notifyOut(circle: Circle, deleted: Boolean) {
+        _notices.tryEmit(
+            if (deleted) Notice("${circle.name} was deleted", "The admin deleted it for everyone. Nobody in it sees where you are any more.")
+            else Notice("You're no longer in ${circle.name}", "The admin removed you. They don't see where you are any more, and you don't see them."),
+        )
     }
 
     /** A member left: if we're the admin, remove them properly so the circle gets a new key. */
@@ -2482,6 +2542,9 @@ class Engine(
 
         /** ...and this many in all per hour. */
         const val MAX_REFUSALS_PER_HOUR = 20
+
+        /** Most notifications about join requests in an hour, however many links or keys are used. */
+        internal const val MAX_JOIN_NOTICES_PER_HOUR = 10
 
         /** A member who asks for the roster is sent it at most this often (#204). */
         const val ROSTER_RESEND_SECONDS = 10 * 60L

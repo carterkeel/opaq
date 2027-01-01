@@ -6,7 +6,6 @@ import app.opaq.core.model.sharingWithCount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import platform.Foundation.NSUUID
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNMutableNotificationContent
@@ -21,8 +20,8 @@ import platform.UserNotifications.UNUserNotificationCenterDelegateProtocol
 import platform.darwin.NSObject
 
 /**
- * The iOS side of Android's "Circle changes" notifications: someone joined or left a circle
- * ([Engine.notices]), and the monthly "You're still sharing your location" reminder. These are
+ * The iOS side of Android's "Circle changes" notifications: someone wants to join, joined or left
+ * a circle, or you were let in or taken out ([Engine.notices]), and the monthly "You're still sharing your location" reminder. These are
  * local notifications; nothing goes through Apple's push service.
  */
 class IosNotifier(private val engine: Engine, scope: CoroutineScope) {
@@ -54,8 +53,9 @@ class IosNotifier(private val engine: Engine, scope: CoroutineScope) {
             setBody(n.text)
             setSound(UNNotificationSound.defaultSound)
         }
+        // The same title replaces the last one, as on Android, so repeated join requests can't pile up.
         // iOS drops it quietly if notifications aren't allowed.
-        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(NSUUID().UUIDString, content, null), null)
+        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier("${n.kind}|${n.title}", content, null), null)
     }
 
     /** Shows them while Opaq is open too, as Android does. */

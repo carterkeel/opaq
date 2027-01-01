@@ -127,6 +127,9 @@ class Actions(
         engine.setSetupDone()
     }
 
+    /** Stops waiting for someone to let us into a circle. */
+    fun cancelJoin(circleId: String) = launchAction { engine.cancelJoin(circleId) }
+
     fun dismissJoinRefusal(circleId: String) = launchAction { engine.dismissJoinRefusal(circleId) }
 
     fun setCirclePrecision(circleId: String, precision: Precision) = launchAction { engine.setCirclePrecision(circleId, precision) }
