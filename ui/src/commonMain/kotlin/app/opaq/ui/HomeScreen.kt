@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import app.opaq.core.model.sharingButton
+import app.opaq.core.model.SharingButton
 import app.opaq.core.model.canInvite
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
@@ -171,6 +173,8 @@ fun HomeScreen(
     onRequestLocation: () -> Unit,
     sharingBlocked: String? = null,
     onFixSharing: () -> Unit = {},
+    /** No relay can be reached, so nothing is sent or received. */
+    offline: Boolean = false,
 ) {
     val gate = LocalPinGate.current
     val haptics = rememberHaptics()
@@ -481,10 +485,9 @@ fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                // Every circle paused one by one shares nothing either, so the button says so, and a
-                // tap resumes those circles rather than pausing everything.
-                val sharingCircles = state.circles.filter { it.confirmed }
-                val allCirclesPaused = sharingCircles.isNotEmpty() && sharingCircles.all { it.paused }
+                // Blue only while the circle on the map really gets your location; otherwise a tap does
+                // what's missing, rather than pausing everything.
+                val sharingNow = state.sharingButton(if (isEveryone) null else circle, hasLocationPermission, sharingBlocked != null)
                 // Sliding off ahead of the circle menu, and back once it has gone.
                 Box(
                     Modifier
@@ -492,19 +495,38 @@ fun HomeScreen(
                         .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
                         .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) {
-                SharingToggle(state.sharing && !allCirclesPaused) {
-                    if (state.sharing && allCirclesPaused) {
-                        haptics.toggle(true)
-                        sharingCircles.forEach { actions.setCirclePaused(it.id, false) }
-                        platform.showMessage("Sharing your location")
-                        if (!hasLocationPermission) onRequestLocation()
-                        return@SharingToggle
+                SharingToggle(sharingNow) {
+                    // Turned on, but still missing something: ask for that, instead of saying it's sharing.
+                    fun started(message: String) = when {
+                        !hasLocationPermission -> onRequestLocation()
+                        sharingBlocked != null -> onFixSharing()
+                        else -> platform.showMessage(message)
                     }
-                    val on = !state.sharing
-                    haptics.toggle(on)
-                    actions.setSharing(on)
-                    platform.showMessage(if (on) "Sharing your location" else "Sharing paused")
-                    if (on && !hasLocationPermission) onRequestLocation()
+                    when (sharingNow) {
+                        SharingButton.ON -> {
+                            haptics.toggle(false)
+                            actions.setSharing(false)
+                            platform.showMessage("Sharing paused")
+                        }
+                        SharingButton.PAUSED -> {
+                            haptics.toggle(true)
+                            actions.setSharing(true)
+                            started("Sharing your location")
+                        }
+                        SharingButton.CIRCLES_PAUSED -> {
+                            haptics.toggle(true)
+                            state.circles.filter { it.confirmed && it.paused }.forEach { actions.setCirclePaused(it.id, false) }
+                            started("Sharing your location")
+                        }
+                        SharingButton.THIS_CIRCLE_PAUSED -> {
+                            haptics.toggle(true)
+                            actions.setCirclePaused(circle.id, false)
+                            platform.showMessage("Sharing with ${circle.name}")
+                        }
+                        SharingButton.NOT_STARTED -> platform.showMessage("To share with ${circle.name}, tap Start sharing below")
+                        SharingButton.NO_LOCATION -> onRequestLocation()
+                        SharingButton.BLOCKED -> onFixSharing()
+                    }
                 }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -528,6 +550,7 @@ fun HomeScreen(
                     shareStatus = if (isEveryone) ShareStatus.OK else actions.shareStatus(circle),
                     sharingBlocked = sharingBlocked,
                     onFixSharing = onFixSharing,
+                    noConnection = offline,
                     onStartSharing = { gate.require { haptics.confirm(); actions.confirmCircle(circle.id) } },
                     onResumeCircle = { haptics.confirm(); actions.setCirclePaused(circle.id, false) },
                     hasLocationPermission = hasLocationPermission,
@@ -801,21 +824,27 @@ private const val EVERYONE_INFO = "Shows the people from all your circles on one
 
 /**
  * Tap to turn sharing on or off. Usually just an icon: a blue location arrow while sharing, the
- * same arrow in red and crossed out while paused. When it changes, the pill widens smoothly to say
- * "Sharing" or "Paused", and shrinks back to the icon 5 seconds later.
+ * same arrow in red and crossed out while nothing is (see [SharingButton]). When it changes, the
+ * pill widens smoothly to say "Sharing", "Paused" or "Not sharing", and shrinks back to the icon
+ * 5 seconds later.
  */
 @Composable
-private fun SharingToggle(sharing: Boolean, onToggle: () -> Unit) {
+private fun SharingToggle(button: SharingButton, onToggle: () -> Unit) {
+    val sharing = button == SharingButton.ON
+    val label = when (button) {
+        SharingButton.ON -> "Sharing"
+        SharingButton.PAUSED, SharingButton.CIRCLES_PAUSED, SharingButton.THIS_CIRCLE_PAUSED -> "Paused"
+        SharingButton.NOT_STARTED, SharingButton.NO_LOCATION, SharingButton.BLOCKED -> "Not sharing"
+    }
     var showLabel by remember { mutableStateOf(false) }
-    var seen by remember { mutableStateOf(sharing) }
-    LaunchedEffect(sharing) {
-        if (sharing == seen) return@LaunchedEffect
-        seen = sharing
+    var seen by remember { mutableStateOf(label) }
+    LaunchedEffect(label) {
+        if (label == seen) return@LaunchedEffect
+        seen = label
         showLabel = true
         delay(5_000)
         showLabel = false
     }
-    val label = if (sharing) "Sharing" else "Paused"
     val content by animateColorAsState(
         if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         androidx.compose.animation.core.tween(300),
@@ -896,6 +925,7 @@ private fun PeopleList(
     shareStatus: ShareStatus,
     sharingBlocked: String?,
     onFixSharing: () -> Unit,
+    noConnection: Boolean,
     onStartSharing: () -> Unit,
     onResumeCircle: () -> Unit,
     hasLocationPermission: Boolean,
@@ -935,6 +965,12 @@ private fun PeopleList(
                 exit = shrinkVertically(tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeOut(tween(140)),
             ) {
             Column {
+                Banner(
+                    visible = noConnection,
+                    text = "No connection. People may have moved since their last update" + (if (state.sharing) ", and yours can't be sent until you're back online." else "."),
+                    action = null,
+                    onAction = null,
+                )
                 Banner(visible = state.sharing && !hasLocationPermission, text = "Allow location access so your circle can see you.", action = "Allow", onAction = onRequestLocation)
                 Banner(visible = state.sharing && sharingBlocked != null, text = sharingBlocked ?: "", action = "Turn on", onAction = onFixSharing)
                 val others = circle.members.filter { it.pubkey != me }.joinToString(", ") { avatarFor(state, it.pubkey, me, it.name).name }
