@@ -224,6 +224,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     // The Location step's map can grow to full screen, like the history map.
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var mapSlot by remember { mutableStateOf<Rect?>(null) }
+    // The square's whole width. [mapSlot] is only the part on screen, which is nothing as the step slides in.
+    var mapWidth by remember { mutableIntStateOf(0) }
     var fullMap by remember { mutableStateOf(false) }
     val canStartAny = starts.any { !it.approximate }
     val grow by animateFloatAsState(
@@ -308,7 +310,10 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     Box(
                         Modifier.weight(1f, fill = false).then(Gutter).fillMaxWidth().aspectRatio(1f)
                             .clip(RoundedCornerShape(MAP_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .onGloballyPositioned { here -> root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) } },
+                            .onGloballyPositioned { here ->
+                                mapWidth = here.size.width
+                                root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) }
+                            },
                     )
                     DisposableEffect(Unit) { onDispose { mapSlot = null } }
                     Spacer(Modifier.height(8.dp))
@@ -360,7 +365,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         // the history map). It follows its square as the steps slide.
         val from = mapSlot
         val whole = root
-        if (from != null && whole != null) {
+        if (from != null && whole != null && mapWidth > 0) {
             // Full screen means the whole window, under the status bar and home indicator too. The
             // screen's root sits inside them, so the map is placed by where the window's corners are.
             val density = LocalDensity.current
@@ -383,6 +388,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ) {
                 PlacePickerMap(
                     at.first, at.second, radius, LocalMapDark.current,
+                    frame = with(density) { mapWidth.toDp() },
                     onPick = { lat, lon -> at = lat to lon; picked = null },
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
