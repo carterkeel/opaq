@@ -2,7 +2,7 @@ package app.opaq.ios
 
 import app.opaq.core.Engine
 import app.opaq.core.Notice
-import app.opaq.core.model.AppState
+import app.opaq.core.model.sharingWithCount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,13 +44,9 @@ class IosNotifier(private val engine: Engine, scope: CoroutineScope) {
 
     /** "You're still sharing your location", with how many people see it. */
     fun sharingReminder() {
-        val people = sharingWithCount(engine.state.value)
+        val people = engine.state.value.sharingWithCount(engine.myPubkey)
         post(Notice("You're still sharing your location", "With $people ${if (people == 1) "person" else "people"}. Tap to check who."))
     }
-
-    /** People who see this phone's location: members of circles the user confirmed ("Start sharing"). */
-    private fun sharingWithCount(s: AppState): Int =
-        s.circles.filter { it.confirmed }.flatMap { c -> c.members.map { it.pubkey } }.toSet().count { it != engine.myPubkey }
 
     private fun post(n: Notice) {
         val content = UNMutableNotificationContent().apply {

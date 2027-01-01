@@ -2,6 +2,8 @@ package app.opaq.core
 
 import app.opaq.core.model.Activity
 import app.opaq.core.model.MemberLocation
+import app.opaq.core.model.sharingCircles
+import app.opaq.core.model.sharingWithCount
 import app.opaq.core.protocol.InviteLinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,31 @@ class PauseTest {
         joiner.engine.confirmCircle(c.id)
         sync(admin, joiner)
         return c.id
+    }
+
+    @Test
+    fun onlyPeopleWhoSeeMyLocationAreCounted() = runTest {
+        val me = Phone("Me")
+        val family = Phone("Family member")
+        val work = Phone("Coworker")
+        val home = circleWith(me, family, "Family")
+        val office = circleWith(me, work, "Work")
+        fun count() = me.engine.state.value.sharingWithCount(me.me)
+        assertEquals(2, count())
+        clock += Engine.CONSENT_EVERY_SECONDS
+        assertTrue(me.engine.consentDue())
+
+        me.engine.setCirclePaused(office, true)
+        assertEquals(1, count(), "people in a paused circle see nothing, so they aren't counted")
+        assertEquals(listOf("Family"), me.engine.state.value.sharingCircles().map { it.name })
+        me.engine.setCirclePaused(home, true)
+        assertEquals(0, count())
+        assertFalse(me.engine.consentDue(), "no reminder while every circle is paused")
+
+        me.engine.setCirclePaused(home, false)
+        assertEquals(1, count())
+        me.engine.setSharing(false)
+        assertEquals(0, count(), "sharing with everyone is off")
     }
 
     @Test

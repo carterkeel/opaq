@@ -502,3 +502,13 @@ val AppState.mapModeOrDefault: String
         MAP_LIGHT, MAP_DARK -> chosen
         else -> MAP_AUTO
     }
+
+/**
+ * The circles this phone's location goes to: confirmed ("Start sharing") and not paused, and none at
+ * all while sharing with everyone is paused.
+ */
+fun AppState.sharingCircles(): List<Circle> = if (sharing) circles.filter { it.confirmed && !it.paused } else emptyList()
+
+/** How many other people see this phone's location, each counted once. [me] is this phone's public key. */
+fun AppState.sharingWithCount(me: String): Int =
+    sharingCircles().flatMap { c -> c.members.map { it.pubkey } }.toSet().count { it != me }

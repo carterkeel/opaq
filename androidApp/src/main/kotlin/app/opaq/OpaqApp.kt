@@ -16,7 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.opaq.core.Engine
 import app.opaq.core.Notice
-import app.opaq.core.model.AppState
+import app.opaq.core.model.sharingWithCount
 import app.opaq.core.nostr.RelayUrls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +125,6 @@ class OpaqApp : Application() {
         return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    /** Starts the sharing service if sharing is on, location access was granted and the notification can show. */
     /** The locate button: asks the running sharing service for a fresh fix (see MotionPolicy.requestRefresh). */
     fun refreshMyLocation() {
         val s = engine.state.value
@@ -137,6 +136,7 @@ class OpaqApp : Application() {
         }
     }
 
+    /** Starts the sharing service if sharing is on, location access was granted and the notification can show. */
     fun ensureSharingService() {
         val granted = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -162,20 +162,8 @@ class OpaqApp : Application() {
 
     /** Monthly: "You're still sharing your location". Opening the app shows who sees it. */
     fun notifySharingReminder() {
-        val people = sharingWithCount(engine.state.value)
+        val people = engine.state.value.sharingWithCount(engine.myPubkey)
         notify(Notice("You're still sharing your location", "With $people ${if (people == 1) "person" else "people"}. Tap to check who."))
-    }
-
-    /**
-     * How many other people see this phone's location: members of circles the user has confirmed
-     * ("Start sharing"). Unconfirmed circles get nothing, so their members aren't counted.
-     */
-    fun sharingWithCount(s: AppState): Int {
-        val me = engine.myPubkey
-        return s.circles.filter { it.confirmed }
-            .flatMap { c -> c.members.map { it.pubkey } }
-            .toSet()
-            .count { it != me }
     }
 
     private fun notify(n: Notice) {

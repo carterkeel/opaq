@@ -24,6 +24,7 @@ import app.opaq.core.model.THEME_MIDNIGHT
 import app.opaq.core.model.THEME_SYSTEM
 import app.opaq.core.model.Circle
 import app.opaq.core.model.canInvite
+import app.opaq.core.model.sharingCircles
 import app.opaq.core.model.Contact
 import app.opaq.core.model.Invite
 import app.opaq.core.model.LocationPrecision
@@ -641,7 +642,8 @@ class Engine(
     /** True once a month while sharing: time to show who receives this phone's location. */
     fun consentDue(): Boolean {
         val s = state.value
-        return s.sharing && s.circles.isNotEmpty() && s.consentAt > 0 && now() - s.consentAt >= CONSENT_EVERY_SECONDS
+        // With every circle paused nothing is shared, so there's nothing to check.
+        return s.sharingCircles().isNotEmpty() && s.consentAt > 0 && now() - s.consentAt >= CONSENT_EVERY_SECONDS
     }
 
     suspend fun confirmConsent() = update { it.copy(consentAt = now()) }
