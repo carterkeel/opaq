@@ -339,7 +339,11 @@ class CreateCircleTest {
         // Below the QR code, so a small screen has to scroll to them.
         scrollTo("Share link")
         // Short links (#195): the longer link for older versions is a tap away.
-        scrollTo("Compatibility issues?").click()
+        // A tap while the page is still settling after that swipe only stops it, so tap again if need be.
+        for (attempt in 1..3) {
+            scrollTo("Compatibility issues?").click()
+            if (find(By.text("Try a longer link"), 5_000) != null) break
+        }
         waitFor("Try a longer link")
         shot("invite-longer-link")
         waitFor("Copy longer link")

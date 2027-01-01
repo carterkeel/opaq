@@ -298,18 +298,18 @@ fun ChoiceRow(title: String, subtitle: String? = null, icon: ImageVector? = null
         choiceSpring(),
         label = "choice colour",
     )
-    SettingsRow(title, subtitle, icon, titleColor = tint, press = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)) { SelectedCheck(selected) }
+    SettingsRow(title, subtitle, icon, titleColor = tint, press = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)) { SelectedCheck(selected, description = null) } // the row itself says it's selected
 }
 
 /** The check at the end of a picked row. It keeps its space either way, so the text never shifts. */
 @Composable
-fun SelectedCheck(selected: Boolean) {
+fun SelectedCheck(selected: Boolean, description: String? = "Selected") {
     val shown by animateFloatAsState(if (selected) 1f else 0f, choiceSpring(), label = "check")
     Box(Modifier.size(24.dp)) {
         if (shown > 0.01f) {
             Icon(
                 AppIcons.Check,
-                contentDescription = if (selected) "Selected" else null,
+                contentDescription = description.takeIf { selected },
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp).graphicsLayer { scaleX = shown; scaleY = shown; alpha = shown },
             )
