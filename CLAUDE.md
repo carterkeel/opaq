@@ -85,7 +85,8 @@ androidApp/  Android host app.
 
 site/        Static GitHub Pages site (pages.yml), no build step:
              index.html   the public website (three.js r128 served from site/vendor with an integrity hash, fonts from Google Fonts; a CSP meta tag
-                          allows only those). The demo map draws sf-map.json: downtown San Francisco
+                          allows only those). The "How an update travels" 3D scene (`stage3d`) works everything out from
+                          one number, `p`, so its steps never jump; no lines join phones to relays, since every phone uses all of them (owner's request). The demo map draws sf-map.json: downtown San Francisco
                           from OpenStreetMap (© OSM contributors, ODbL, credited on the page).
              report.html  "Report a problem" form (the app's Settings → Report a problem opens it; it has a
                           box for pasting the diagnostic log), posted with fetch to Web3Forms (api.web3forms.com),
