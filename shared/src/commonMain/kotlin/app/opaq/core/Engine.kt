@@ -1652,6 +1652,9 @@ class Engine(
         return h.read(key, pubkey, maxOf(from, now() - state.value.historyDays * 86_400L), to)
     }
 
+    /** How many days of history [setHistoryDays] with [days] would delete now, to ask before it does. */
+    suspend fun historyDaysLost(days: Int): Int = historyStore?.daysBefore(now(), days) ?: 0
+
     /**
      * How many days of history to keep, 0 to [LocationHistory.MAX_DAYS]. Keeping more needs the
      * PIN, if one is set; keeping less (or none) never does, and deletes the rest straight away.

@@ -60,6 +60,9 @@ class Actions(
         }
     }
 
+    /** How many days of history keeping only [days] would delete now. */
+    suspend fun historyDaysLost(days: Int): Int = withContext(Dispatchers.Default) { engine.historyDaysLost(days) }
+
     fun setHistoryDays(days: Int) = launchAction { engine.setHistoryDays(days) }
 
     /** Saves an alert area (#151); [done] runs once it's saved, [failed] if it couldn't be. */

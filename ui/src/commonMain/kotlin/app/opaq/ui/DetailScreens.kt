@@ -1,5 +1,11 @@
 package app.opaq.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import app.opaq.core.model.canInvite
 import androidx.compose.material3.CircularProgressIndicator
 import app.opaq.core.protocol.ShortInvite
@@ -374,10 +380,17 @@ fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () 
     val platform = LocalPlatform.current
     var name by rememberSaveable(state.myName) { mutableStateOf(state.myName) }
     var photoSheet by remember { mutableStateOf(false) }
+    // Photo and color are saved as they're picked; the name only when you say so.
+    val changed = name.trim() != state.myName && name.isNotBlank()
+    var confirmLeave by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val save = { if (changed) actions.setName(name.trim()); focus.clearFocus() }
+    val leave = { if (changed) confirmLeave = true else onBack() }
+    PlatformBackHandler(enabled = changed) { leave() }
     val info = avatarFor(state, me, me, name)
     val selectedColor = state.myColor ?: AvatarColors.defaultIndex(me)
 
-    ScreenScaffold("Your profile", onBack) {
+    ScreenScaffold("Your profile", leave) {
         ProfileHeader(info.copy(name = name.ifBlank { "?" }), name.ifBlank { "Add your name" }, "Only people in your circles can see this", onAvatarClick = { photoSheet = true }, editBadge = true)
 
         Column(Gutter, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -387,13 +400,13 @@ fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () 
                 label = { Text("Your name") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                trailingIcon = {
-                    AnimatedVisibility(name != state.myName && name.isNotBlank(), enter = scaleIn() + fadeIn(), exit = fadeOut()) {
-                        IconButton(onClick = { actions.setName(name) }) { Icon(AppIcons.Check, contentDescription = "Save name", tint = MaterialTheme.colorScheme.primary) }
-                    }
-                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth(),
             )
+            AnimatedVisibility(changed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                PrimaryButton("Save name", save)
+            }
         }
 
         SectionHeader("Photo")
@@ -419,6 +432,17 @@ fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () 
         }
     }
 
+    if (confirmLeave) {
+        ConfirmSheet(
+            title = "Discard changes?",
+            text = "Your new name, ${name.trim()}, isn't saved yet.",
+            confirm = "Discard",
+            destructive = true,
+            dismiss = "Keep editing",
+            onConfirm = { confirmLeave = false; onBack() },
+            onDismiss = { confirmLeave = false },
+        )
+    }
     if (photoSheet) {
         ModalBottomSheet(onDismissRequest = { photoSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             SettingsRow("Choose a photo", icon = AppIcons.Camera, onClick = {
@@ -583,7 +607,6 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
 /** Where you go to join a circle: scan an invite QR code or paste a link. */
 @Composable
 fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (String) -> Unit) {
-    var paste by remember { mutableStateOf("") }
     ScreenScaffold("Join a circle", onBack) {
         Column(Gutter, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(8.dp))
@@ -594,6 +617,17 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            EnterInvite(onScan, onJoinLink)
+        }
+    }
+}
+
+/** Scan a QR code, or paste a link (or the whole message it came in) and open it. */
+@Composable
+private fun EnterInvite(onScan: () -> Unit, onJoinLink: (String) -> Unit) {
+    // Not saved with the screen: an invite link holds the invite's secret.
+    var paste by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             PrimaryButton("Scan QR code", onScan)
             OutlinedTextField(
                 value = paste,
@@ -607,7 +641,6 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
             AnimatedVisibility(paste.isNotBlank(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 TonalButton("Open invite", { onJoinLink(paste) }, Modifier.fillMaxWidth())
             }
-        }
     }
 }
 
@@ -620,6 +653,8 @@ fun JoinScreen(
     onDone: () -> Unit,
     problem: InviteProblem? = null,
     short: ShortInvite? = null,
+    onScan: () -> Unit = {},
+    onJoinLink: (String) -> Unit = {},
 ) {
     // A short link (#195) names no invite yet: find it on the relays first.
     var attempt by remember { mutableStateOf(0) }
@@ -639,14 +674,16 @@ fun JoinScreen(
         val now = epochSeconds()
         when {
             short != null && invite == null -> ShortLinkStatus(lookup, onRetry = { attempt++ })
-            invite == null -> Text(
+            invite == null -> Column(Gutter, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+              Text(
                 when (problem) {
                     InviteProblem.MISSING -> "This invite link is incomplete. The invite is the long part after the #, and it's missing here: some apps cut links off there. Ask for the link again and paste their whole message here, or scan their QR code."
                     InviteProblem.DAMAGED -> "This invite link is incomplete or was changed after it was made. Ask for the link again and paste their whole message here, or scan their QR code."
                     else -> "That isn't an Opaq invite. Ask for a new link or QR code."
                 },
-                modifier = Gutter,
-            )
+              )
+              EnterInvite(onScan, onJoinLink)
+            }
             invite.e < now -> Text("This invite has expired. Ask ${invite.n.ifBlank { "them" }} for a new one.", modifier = Gutter)
             invite.k == actions.me -> Text("This is your own invite. Show it to the person you want to add.", modifier = Gutter)
             state.circles.any { it.id == invite.c } -> Text("You're already in ${invite.cn}.", modifier = Gutter)
@@ -821,6 +858,9 @@ fun SettingsSectionScreen(
     var newRelay by rememberSaveable { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     var showHistoryDays by remember { mutableStateOf(false) }
+    // A shorter history length waiting for a yes: its days, and how many days it would delete.
+    var confirmHistory by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val scope = rememberCoroutineScope()
     var showTheme by remember { mutableStateOf(false) }
     var showMapMode by remember { mutableStateOf(false) }
     var showAppIcon by remember { mutableStateOf(false) }
@@ -993,7 +1033,9 @@ fun SettingsSectionScreen(
         val c = state.circles.firstOrNull { it.id == id }
         ConfirmSheet(
             title = "Leave ${c?.name ?: "circle"}?",
-            text = "You'll stop sharing with ${c?.name ?: "this circle"} and stop seeing it. The admin is told, and the circle gets a new key.",
+            // On your own there's nobody to tell, and the circle goes with you.
+            text = if ((c?.members?.size ?: 0) <= 1) "You're the only one in it, so the circle is deleted. This can't be undone."
+            else "You'll stop sharing with ${c?.name ?: "this circle"} and stop seeing it. The admin is told, and the circle gets a new key.",
             confirm = "Leave",
             destructive = true,
             onConfirm = { actions.leaveCircle(id); confirmLeave = null },
@@ -1028,8 +1070,24 @@ fun SettingsSectionScreen(
     if (showHistoryDays) {
         HistoryDaysSheet(state.historyDays, onPick = { days ->
             showHistoryDays = false
-            if (days > state.historyDays) gate.require { actions.setHistoryDays(days) } else actions.setHistoryDays(days)
+            if (days > state.historyDays) gate.require { actions.setHistoryDays(days) }
+            else scope.launch {
+                // Only asks when it would really delete something.
+                val lost = actions.historyDaysLost(days)
+                if (lost > 0) confirmHistory = days to lost else actions.setHistoryDays(days)
+            }
         }, onDismiss = { showHistoryDays = false })
+    }
+    confirmHistory?.let { (days, lost) ->
+        val lostDays = if (lost == 1) "1 day" else "$lost days"
+        ConfirmSheet(
+            title = if (days == 0) "Turn off location history?" else "Delete older history?",
+            text = (if (days == 0) "The $lostDays of history on this phone will be deleted now" else "$lostDays of history older than ${Format.historyDays(days)} will be deleted from this phone now") + ", for everyone in your circles. This can't be undone.",
+            confirm = if (days == 0) "Turn off and delete" else "Delete",
+            destructive = true,
+            onConfirm = { confirmHistory = null; actions.setHistoryDays(days) },
+            onDismiss = { confirmHistory = null },
+        )
     }
     if (confirmReset) {
         ConfirmSheet(

@@ -249,7 +249,12 @@ fun OpaqScreens(
                                         is Route.Profile -> ProfileScreen(state, me, route.circleId, route.pubkey, actions, ::pop, onHistory = { push(Route.History(route.circleId, route.pubkey)) })
                                         is Route.History -> HistoryScreen(state, me, route.circleId, route.pubkey, actions, ::pop)
                                         is Route.Add -> AddScreen(state, me, route.circleId, actions, ::pop)
-                                        is Route.Join -> JoinScreen(state, route.invite, route.scanned, actions, ::home, route.problem, route.short)
+                                        is Route.Join -> JoinScreen(
+                                            state, route.invite, route.scanned, actions, ::home, route.problem, route.short,
+                                            onScan = scan,
+                                            // Another try takes this screen's place, rather than piling up on it.
+                                            onJoinLink = { pop(); openLink(it) },
+                                        )
                                         Route.JoinOptions -> JoinOptionsScreen(::pop, scan, openLink)
                                         Route.Settings -> SettingsScreen(
                                             state, me, ::pop,
