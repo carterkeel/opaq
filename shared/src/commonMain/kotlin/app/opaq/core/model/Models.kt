@@ -371,7 +371,7 @@ data class JoinRefusal(
         get() = when (reason) {
             "used" -> "This invite was already used. Ask for a new one."
             "expired" -> "This invite has expired."
-            "cancelled" -> "This invite was cancelled. Ask for a new one."
+            "cancelled" -> "This invite was canceled. Ask for a new one."
             "denied" -> "${inviterName.ifBlank { "The inviter" }} didn't let you in."
             else -> "${inviterName.ifBlank { "The inviter" }} couldn't let you in."
         }

@@ -1,5 +1,7 @@
 package app.opaq.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -630,6 +632,17 @@ private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Le
  */
 @Composable
 private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
+    // With very large text the words don't fit side by side, so they're a list instead.
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    var fits by remember { mutableStateOf(true) }
+    val widest = remember(options, style, density) { options.maxOf { measurer.measure(it.label, style, maxLines = 1).size.width } }
+    Box(Gutter.fillMaxWidth().onSizeChanged { fits = it.width / options.size >= widest + with(density) { 16.dp.roundToPx() } })
+    if (!fits) {
+        Column { options.forEach { option -> ChoiceRow(option.label, selected = option == selected, onClick = { onPick(option) }) } }
+        return
+    }
     // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
     // gutter as the text above, so the first choice lines up on the left and the last on the right.
     BoxWithConstraints(
@@ -656,9 +669,9 @@ private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPic
     }
 }
 
-/** A round button over the place map, in the app's surface colour like the history map's. */
+/** A round button over the place or history map, in the app's surface colour. */
 @Composable
-private fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,

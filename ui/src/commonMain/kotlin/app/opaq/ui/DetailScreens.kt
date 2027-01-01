@@ -519,8 +519,8 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Info) { longer = it }
-                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.Person) { multiUse = it }
+                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Clock, inGutter = true) { longer = it }
+                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.People, inGutter = true) { multiUse = it }
                         PrimaryButton("Create invite", { gate.require { actions.createInvite(circle.id, hours, multiUse) { link = it } } })
                     } else {
                         val secret = remember(current) { InviteLinks.decode(current)?.s }
@@ -543,13 +543,14 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             )
                         }
                         val works = if (max > 1) "Works for up to $max people" else "Works once"
-                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.")
+                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.", textAlign = TextAlign.Center)
                         Caption(
                             when {
                                 max > 1 -> "Used by $uses of $max people"
                                 uses > 0 || invite?.used == true -> "Used. Create a new invite for anyone else."
                                 else -> "Not used yet"
                             },
+                            textAlign = TextAlign.Center,
                         )
                         InfoCard {
                             Caption("Your device code")
@@ -582,10 +583,10 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                                 onDismiss = { showLongerLink = false },
                             )
                         }
-                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.")
+                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.", textAlign = TextAlign.Center)
                         if (secret != null) {
                             TextButton(
-                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite cancelled") } },
+                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite canceled") } },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Cancel this invite", color = MaterialTheme.colorScheme.error) }
                         }
@@ -718,7 +719,7 @@ fun JoinScreen(
                             Caption("This invite also uses these relays while you join:")
                             newRelays.forEach { Mono(it.removePrefix("wss://"), size = 14, color = MaterialTheme.colorScheme.onSurface) }
                         }
-                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay) { keepRelays = it }
+                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay, inGutter = true) { keepRelays = it }
                     }
                     OutlinedTextField(
                         value = name,
@@ -752,7 +753,7 @@ private fun ShortLinkStatus(lookup: InviteLookup?, onRetry: () -> Unit) {
                 CircularProgressIndicator()
                 Text("Finding the invite…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            is InviteLookup.Cancelled -> Text("This invite was cancelled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
+            is InviteLookup.Cancelled -> Text("This invite was canceled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
             InviteLookup.Offline, InviteLookup.NotFound -> {
                 Text(
                     if (lookup == InviteLookup.Offline) {
@@ -879,7 +880,7 @@ fun SettingsSectionScreen(
                 SwitchRow("Share battery level", "Shown next to your status", state.shareBattery, AppIcons.Battery) { actions.setShareBattery(it) }
                 sharingSettings.forEach { item ->
                     if (item.checked != null) {
-                        SwitchRow(item.title, item.detail, item.checked, item.icon, item.onCheckedChange)
+                        SwitchRow(item.title, item.detail, item.checked, item.icon, onChange = item.onCheckedChange)
                     } else {
                         SettingsRow(item.title, item.detail, item.icon, onClick = if (item.action != null) item.onAction else null) {
                             if (item.action != null) TextButton(onClick = item.onAction) { Text(item.action) }
@@ -937,7 +938,7 @@ fun SettingsSectionScreen(
             SettingsSection.Privacy -> {
                 SettingsRow(
                     "Location history",
-                    "${Format.historyDays(state.historyDays)} · kept only on this phone",
+                    if (state.historyDays == 0) "Off" else "${Format.historyDays(state.historyDays)} · kept only on this phone",
                     AppIcons.History,
                     onClick = { showHistoryDays = true },
                 )
@@ -1340,7 +1341,7 @@ const val REPORT_URL = "https://opaq.me/report"
 internal fun DirectionsSheet(name: String, loc: MemberLocation, onDismiss: () -> Unit) {
     val platform = LocalPlatform.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text("Directions to $name", style = MaterialTheme.typography.titleMedium, modifier = Gutter)
+        Text("Directions to $name", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
         Caption(
             "Directions go to where they were at their last update. The map app you pick will see the destination.",
             Gutter.padding(top = 4.dp, bottom = 8.dp),

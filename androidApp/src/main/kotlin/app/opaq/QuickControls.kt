@@ -77,7 +77,7 @@ object QuickControls {
                     "Sharing with ${c.name} paused until you turn it back on."
                 }
             }
-            else -> "Opaq didn't recognise that shortcut."
+            else -> "Opaq didn't recognize that shortcut."
         }
     }
 

@@ -1,5 +1,9 @@
 package app.opaq.ui
 
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -215,12 +219,20 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
         val from = slot
         val whole = root
         if (canFull && from != null && whole != null) {
-            val w = lerp(from.width, whole.size.width.toFloat(), grow)
-            val h = lerp(from.height, whole.size.height.toFloat(), grow)
-            val x = lerp(from.left, 0f, grow)
-            val y = lerp(from.top, 0f, grow)
+            // Full screen means the whole window, under the status bar and home indicator too, like the
+            // place map. The screen's root sits inside them, so it's placed by the window's corners.
+            val window = LocalWindowInfo.current.containerSize
+            val origin = whole.positionInWindow()
+            val barBottom = with(LocalDensity.current) { ((window.height - origin.y - whole.size.height).coerceAtLeast(0f) * grow).toDp() }
+            val barStart = with(LocalDensity.current) { (origin.x * grow).toDp() }
+            val w = lerp(from.width, window.width.toFloat(), grow)
+            val h = lerp(from.height, window.height.toFloat(), grow)
+            val x = lerp(from.left, -origin.x, grow)
+            val y = lerp(from.top, -origin.y, grow)
             Box(
                 Modifier
+                    // Unbounded, so the screen's own size (inside the bars) doesn't cap the map's.
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                     .layout { measurable, _ ->
                         val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)))
@@ -234,24 +246,10 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
                     color = mapCreditColor(),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = barStart, bottom = barBottom).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
-                // A round button in the app's surface colour, like the other buttons over maps.
-                Surface(
-                    onClick = { fullMap = !fullMap },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (fullMap) AppIcons.FullscreenExit else AppIcons.Fullscreen,
-                            contentDescription = if (fullMap) "Exit full screen" else "Full screen",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+                // Full screen, the way out is at the top right instead, as on the place map.
+                if (!fullMap) MapRoundButton(AppIcons.Fullscreen, "Full screen", Modifier.align(Alignment.BottomEnd).padding(10.dp)) { fullMap = true }
             }
         }
         // Full screen: the way back and the day, fading in as the map grows.
@@ -267,6 +265,8 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), shadowElevation = 2.dp, modifier = Modifier.weight(1f)) {
                     dayRow()
                 }
+                Spacer(Modifier.width(12.dp))
+                MapRoundButton(AppIcons.FullscreenExit, "Exit full screen", Modifier) { fullMap = false }
             }
         }
     }
@@ -334,9 +334,8 @@ fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit)
                 SettingsRow(
                     Format.historyDays(days),
                     if (days == LocationHistory.DEFAULT_DAYS) "Default" else null,
-                    if (days == current) AppIcons.Check else null,
                     onClick = { pick(days) },
-                )
+                ) { SelectedCheck(days == current) }
             }
         }
     }

@@ -157,6 +157,8 @@ fun SettingsRow(
     icon: ImageVector? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
+    /** The row sits in something that already has the 24 dp gutter, so it adds none of its own. */
+    inGutter: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -164,7 +166,7 @@ fun SettingsRow(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .heightIn(min = 56.dp)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = if (inGutter) 0.dp else 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -296,10 +298,10 @@ fun SelectedCheck(selected: Boolean) {
 }
 
 @Composable
-fun SwitchRow(title: String, subtitle: String?, checked: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, icon: ImageVector? = null, inGutter: Boolean = false, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     val change: (Boolean) -> Unit = { haptics.toggle(it); onChange(it) }
-    SettingsRow(title, subtitle, icon, onClick = { change(!checked) }) {
+    SettingsRow(title, subtitle, icon, onClick = { change(!checked) }, inGutter = inGutter) {
         Switch(checked = checked, onCheckedChange = change)
     }
 }

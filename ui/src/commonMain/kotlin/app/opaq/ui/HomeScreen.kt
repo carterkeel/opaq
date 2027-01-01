@@ -675,14 +675,18 @@ fun HomeScreen(
                 }
             }
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
+            // Just above the sheet however tall it is: with large text it can take two lines.
+            var creditHeight by remember { mutableIntStateOf(0) }
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
+                lineHeight = 12.sp,
                 textAlign = TextAlign.Center,
                 color = mapCreditColor(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - creditHeight - with(density) { 4.dp.toPx() }).roundToInt()) }
+                    .onSizeChanged { creditHeight = it.height }
                     .padding(horizontal = 16.dp)
                     .alpha(floatAlpha),
             )

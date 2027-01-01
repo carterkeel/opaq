@@ -55,6 +55,13 @@ object Format {
         else -> "${round(meters / 100) / 10} km"
     }
 
+    /** How far off a shared position can be for what a circle is set to see: "about 30 ft", "about 1 mi". */
+    fun precisionSize(p: Precision): String = "about " + when (p) {
+        Precision.EXACT -> if (usesMiles) "30 ft" else "10 m"
+        Precision.NEIGHBORHOOD -> if (usesMiles) "1 mi" else "2 km"
+        Precision.CITY -> if (usesMiles) "10 mi" else "20 km"
+    }
+
     /** "25 min", "3 h 10 min". */
     fun duration(seconds: Long): String {
         val m = (seconds + 30) / 60

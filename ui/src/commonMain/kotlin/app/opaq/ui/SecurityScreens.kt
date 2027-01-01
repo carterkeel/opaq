@@ -352,15 +352,15 @@ fun CircleInfoScreen(state: AppState, me: String, circleId: String, actions: Act
         }
         SectionHeader("What ${circle.name} sees")
         listOf(
-            Precision.EXACT to "Where you are, to within a few metres",
-            Precision.NEIGHBORHOOD to "Roughly which part of town (about 2 km)",
-            Precision.CITY to "Only roughly which city (about 20 km)",
+            Precision.EXACT to "Where you are, to within ${Format.precisionSize(Precision.EXACT)}",
+            Precision.NEIGHBORHOOD to "Roughly which part of town (${Format.precisionSize(Precision.NEIGHBORHOOD)})",
+            Precision.CITY to "Only roughly which city (${Format.precisionSize(Precision.CITY)})",
         ).forEach { (p, detail) ->
             val selected = circle.precision == p
             ChoiceRow(
                 title = when (p) {
                     Precision.EXACT -> "Exact location"
-                    Precision.NEIGHBORHOOD -> "Neighbourhood"
+                    Precision.NEIGHBORHOOD -> "Neighborhood"
                     Precision.CITY -> "City"
                 },
                 subtitle = detail,
@@ -457,6 +457,6 @@ fun ConsentSheet(state: AppState, me: String, actions: Actions, onDismiss: () ->
 
 fun precisionLabel(p: Precision): String = when (p) {
     Precision.EXACT -> "exact location"
-    Precision.NEIGHBORHOOD -> "neighbourhood only"
+    Precision.NEIGHBORHOOD -> "neighborhood only"
     Precision.CITY -> "city only"
 }
