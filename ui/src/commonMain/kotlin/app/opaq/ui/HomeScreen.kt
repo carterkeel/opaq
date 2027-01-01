@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalFocusManager
@@ -181,7 +182,7 @@ fun HomeScreen(
         ?: state.circles.firstOrNull()
     val isEveryone = circle?.id == EVERYONE
 
-    var showCreate by remember { mutableStateOf(false) }
+    var showCreate by rememberSaveable { mutableStateOf(false) }
     var showCircles by remember { mutableStateOf(false) }
     // How far the circle menu is open, 0 (just the button) to 1 (the whole list). The button hides
     // while the menu is out, and the buttons to its right slide off the screen ahead of it and back

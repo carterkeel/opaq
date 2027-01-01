@@ -85,7 +85,7 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val member = state.circles.firstOrNull { it.id == circleId }?.members?.firstOrNull { it.pubkey == pubkey }
     val name = avatarFor(state, pubkey, me, member?.name ?: "").name
     val today = remember { localDayStart(epochSeconds()) }
-    var day by remember { mutableLongStateOf(today) }
+    var day by rememberSaveable { mutableLongStateOf(today) }
     val nextDay = localDayStart(day + 25 * 3600)
     val oldest = localDayStart(epochSeconds() - (state.historyDays - 1).coerceAtLeast(0) * 86_400L)
     var points by remember { mutableStateOf<List<HistoryPoint>?>(null) }

@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +243,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
     val loc = state.locations[circleId]?.get(pubkey)
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmAdmin by remember { mutableStateOf(false) }
     var directions by remember { mutableStateOf(false) }
@@ -371,7 +372,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
 @Composable
 fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () -> Unit) {
     val platform = LocalPlatform.current
-    var name by remember(state.myName) { mutableStateOf(state.myName) }
+    var name by rememberSaveable(state.myName) { mutableStateOf(state.myName) }
     var photoSheet by remember { mutableStateOf(false) }
     val info = avatarFor(state, me, me, name)
     val selectedColor = state.myColor ?: AvatarColors.defaultIndex(me)
@@ -473,7 +474,7 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
     val circle = state.circles.firstOrNull { it.id == circleId }
     var link by remember { mutableStateOf<String?>(null) }
     var longer by remember { mutableStateOf(false) }
-    var multiUse by remember { mutableStateOf(false) }
+    var multiUse by rememberSaveable { mutableStateOf(false) }
     val gate = LocalPinGate.current
     val hours = if (longer) 24 else 1
 
@@ -817,14 +818,14 @@ fun SettingsSectionScreen(
     onSecurityLog: () -> Unit,
     onCircle: (String) -> Unit,
 ) {
-    var newRelay by remember { mutableStateOf("") }
+    var newRelay by rememberSaveable { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     var showHistoryDays by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
     var showMapMode by remember { mutableStateOf(false) }
     var showAppIcon by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
-    var showRelays by remember { mutableStateOf(false) }
+    var showRelays by rememberSaveable { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val gate = LocalPinGate.current
