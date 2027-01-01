@@ -327,7 +327,7 @@ fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit)
             Text("Keep location history for", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption(
                 "Where people in your circles have been, kept only on this phone, so you can look back from their profile. " +
-                    "Shorter deletes older days now.",
+                    "Shorter deletes older days.",
                 Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)),
             )
             listOf(0, 1, 7, 30, LocationHistory.MAX_DAYS).forEach { days ->

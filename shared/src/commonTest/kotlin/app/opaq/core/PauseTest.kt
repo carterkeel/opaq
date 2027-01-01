@@ -1,5 +1,9 @@
 package app.opaq.core
 
+import app.opaq.core.model.sharingButton
+import app.opaq.core.model.SharingButton
+import app.opaq.core.model.Circle
+import app.opaq.core.model.AppState
 import app.opaq.core.model.Activity
 import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.sharingCircles
@@ -175,5 +179,21 @@ class PauseTest {
         me.engine.housekeeping()
         assertTrue(me.circle(id).paused)
         assertFalse(me.engine.state.value.sharing)
+    }
+
+    @Test
+    fun theSharingButtonIsOnOnlyWhenTheCircleShownGetsYourLocation() {
+        fun circle(id: String, paused: Boolean = false, confirmed: Boolean = true) =
+            Circle(id = id, name = id, keyHex = "", epoch = 1, adminPubkey = "me", members = emptyList(), paused = paused, confirmed = confirmed)
+        val open = circle("a"); val paused = circle("b", paused = true); val new = circle("c", confirmed = false)
+        val s = AppState(identitySecretHex = "", sharing = true, circles = listOf(open, paused, new))
+        assertEquals(SharingButton.ON, s.sharingButton(open, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.ON, s.sharingButton(null, hasLocation = true, blocked = false), "Everyone: one circle gets it")
+        assertEquals(SharingButton.THIS_CIRCLE_PAUSED, s.sharingButton(paused, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.NOT_STARTED, s.sharingButton(new, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.NO_LOCATION, s.sharingButton(open, hasLocation = false, blocked = false))
+        assertEquals(SharingButton.BLOCKED, s.sharingButton(open, hasLocation = true, blocked = true))
+        assertEquals(SharingButton.PAUSED, s.copy(sharing = false).sharingButton(open, hasLocation = false, blocked = true), "turning it on comes first")
+        assertEquals(SharingButton.CIRCLES_PAUSED, s.copy(circles = listOf(paused)).sharingButton(null, hasLocation = true, blocked = false))
     }
 }

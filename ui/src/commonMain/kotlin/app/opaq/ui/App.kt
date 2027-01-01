@@ -1,5 +1,10 @@
 package app.opaq.ui
 
+import app.opaq.core.nostr.RelayStatus
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -220,6 +225,7 @@ fun OpaqScreens(
                             onSettings = { push(Route.Settings) },
                             onRequestLocation = onRequestLocation,
                             sharingBlocked = sharingBlocked,
+                            offline = rememberNoConnection((actions.testRelays ?: state.relays).any { relayStatus[it] == RelayStatus.CONNECTED }),
                             onFixSharing = onFixSharing,
                         )
                       }
@@ -249,7 +255,12 @@ fun OpaqScreens(
                                         is Route.Profile -> ProfileScreen(state, me, route.circleId, route.pubkey, actions, ::pop, onHistory = { push(Route.History(route.circleId, route.pubkey)) })
                                         is Route.History -> HistoryScreen(state, me, route.circleId, route.pubkey, actions, ::pop)
                                         is Route.Add -> AddScreen(state, me, route.circleId, actions, ::pop)
-                                        is Route.Join -> JoinScreen(state, route.invite, route.scanned, actions, ::home, route.problem, route.short)
+                                        is Route.Join -> JoinScreen(
+                                            state, route.invite, route.scanned, actions, ::home, route.problem, route.short,
+                                            onScan = scan,
+                                            // Another try takes this screen's place, rather than piling up on it.
+                                            onJoinLink = { pop(); openLink(it) },
+                                        )
                                         Route.JoinOptions -> JoinOptionsScreen(::pop, scan, openLink)
                                         Route.Settings -> SettingsScreen(
                                             state, me, ::pop,
@@ -351,3 +362,25 @@ private fun AnimatedContentTransitionScope<List<Screen>>.slideTransition(rtl: Bo
                 .apply { targetContentZIndex = -1f }
     }
 }
+
+/**
+ * Whether the map should say there's no connection: no relay [connected] for [NO_CONNECTION_AFTER],
+ * so opening the app or a relay reconnecting doesn't flash it. Counted afresh each time the app is
+ * opened, since connections are often dropped while it's off screen.
+ */
+@Composable
+private fun rememberNoConnection(connected: Boolean): Boolean {
+    var shown by remember { mutableStateOf(false) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(connected, owner) {
+        shown = false
+        if (!connected) owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            shown = false
+            delay(NO_CONNECTION_AFTER)
+            shown = true
+        }
+    }
+    return shown
+}
+
+private const val NO_CONNECTION_AFTER = 10_000L

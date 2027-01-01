@@ -512,3 +512,41 @@ fun AppState.sharingCircles(): List<Circle> = if (sharing) circles.filter { it.c
 /** How many other people see this phone's location, each counted once. [me] is this phone's public key. */
 fun AppState.sharingWithCount(me: String): Int =
     sharingCircles().flatMap { c -> c.members.map { it.pubkey } }.toSet().count { it != me }
+
+/** What the sharing button on the map says, and what a tap on it does. Only [ON] is blue. */
+enum class SharingButton {
+    /** Sharing. A tap pauses everything. */
+    ON,
+
+    /** Everything is paused. A tap starts it again. */
+    PAUSED,
+
+    /** Every circle was paused one by one. A tap resumes them all. */
+    CIRCLES_PAUSED,
+
+    /** The circle on the map is paused, others aren't. A tap resumes it. */
+    THIS_CIRCLE_PAUSED,
+
+    /** The circle on the map was just joined and nothing is shared with it until "Start sharing". */
+    NOT_STARTED,
+
+    /** Sharing is on, but Opaq may not use location. A tap asks for it. */
+    NO_LOCATION,
+
+    /** Sharing is on, but the phone is stopping it (Android: the sharing notification is off). A tap fixes that. */
+    BLOCKED,
+}
+
+/** The sharing button while [shown] is on the map (null for Everyone). */
+fun AppState.sharingButton(shown: Circle?, hasLocation: Boolean, blocked: Boolean): SharingButton {
+    val started = circles.filter { it.confirmed }
+    return when {
+        !sharing -> SharingButton.PAUSED
+        started.isNotEmpty() && started.all { it.paused } -> SharingButton.CIRCLES_PAUSED
+        !hasLocation -> SharingButton.NO_LOCATION
+        blocked -> SharingButton.BLOCKED
+        shown != null && !shown.confirmed -> SharingButton.NOT_STARTED
+        shown != null && shown.paused -> SharingButton.THIS_CIRCLE_PAUSED
+        else -> SharingButton.ON
+    }
+}
