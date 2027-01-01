@@ -708,11 +708,11 @@ class StoreScreenshots {
     private fun waitFor(text: String, timeoutMs: Long = 20_000): UiObject2 =
         device.wait(Until.findObject(By.text(text)), timeoutMs) ?: error("\"$text\" didn't appear within ${timeoutMs / 1000} s")
 
-    /** The "Profile" info button on the same row as [name]. */
+    /** The profile info button on the same row as [name]. */
     private fun profileButtonFor(name: String): UiObject2 {
         val row: Rect = waitFor(name).visibleBounds
-        return device.findObjects(By.desc("Profile")).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.centerY()) }
-            ?: error("no Profile button next to $name")
+        return device.findObjects(By.desc(java.util.regex.Pattern.compile("(Your|.*'s) profile"))).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.centerY()) }
+            ?: error("no profile button next to $name")
     }
 
     private var shots = 0

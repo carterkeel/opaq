@@ -1,5 +1,6 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.stateDescription
 import app.opaq.core.model.sharingButton
 import app.opaq.core.model.SharingButton
 import app.opaq.core.model.canInvite
@@ -495,7 +496,17 @@ fun HomeScreen(
                         .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
                         .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) {
-                SharingToggle(sharingNow) {
+                SharingToggle(
+                    sharingNow,
+                    action = when (sharingNow) {
+                        SharingButton.ON -> "Pause sharing"
+                        SharingButton.PAUSED, SharingButton.CIRCLES_PAUSED -> "Start sharing"
+                        SharingButton.THIS_CIRCLE_PAUSED -> "Share with ${circle.name}"
+                        SharingButton.NOT_STARTED -> "How to share with ${circle.name}"
+                        SharingButton.NO_LOCATION -> "Allow location access"
+                        SharingButton.BLOCKED -> "Turn on Opaq's notification"
+                    },
+                ) {
                     // Turned on, but still missing something: ask for that, instead of saying it's sharing.
                     fun started(message: String) = when {
                         !hasLocationPermission -> onRequestLocation()
@@ -830,10 +841,10 @@ private const val EVERYONE_INFO = "Shows the people from all your circles on one
  * Tap to turn sharing on or off. Usually just an icon: a blue location arrow while sharing, the
  * same arrow in red and crossed out while nothing is (see [SharingButton]). When it changes, the
  * pill widens smoothly to say "Sharing", "Paused" or "Not sharing", and shrinks back to the icon
- * 5 seconds later.
+ * 5 seconds later. Screen readers hear what a tap does ([action]), then that state.
  */
 @Composable
-private fun SharingToggle(button: SharingButton, onToggle: () -> Unit) {
+private fun SharingToggle(button: SharingButton, action: String, onToggle: () -> Unit) {
     val sharing = button == SharingButton.ON
     val label = when (button) {
         SharingButton.ON -> "Sharing"
@@ -864,7 +875,7 @@ private fun SharingToggle(button: SharingButton, onToggle: () -> Unit) {
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 3.dp,
-        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = label },
+        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = action; stateDescription = label },
     ) {
         Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             SharingIcon(sharing, content, Modifier.size(22.dp))
@@ -903,6 +914,9 @@ private fun SharingIcon(sharing: Boolean, color: Color, modifier: Modifier) {
         }
     }
 }
+
+/** What a screen reader says for the button that opens someone's profile. */
+internal fun profileLabel(isMe: Boolean, name: String): String = if (isMe) "Your profile" else "$name's profile"
 
 @Composable
 private fun MapButton(icon: ImageVector, description: String, onClick: () -> Unit) {
@@ -1093,7 +1107,7 @@ private fun PeopleList(
                     )
                 }
                 IconButton(onClick = { onProfile(m.pubkey) }) {
-                    Icon(AppIcons.Info, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(AppIcons.Info, contentDescription = profileLabel(m.pubkey == me, info.name), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

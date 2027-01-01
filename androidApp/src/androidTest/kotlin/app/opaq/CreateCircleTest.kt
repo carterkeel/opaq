@@ -318,10 +318,10 @@ class CreateCircleTest {
         shot("home")
 
         // Sharing toggle on the map.
-        // The sharing button is an icon described as "Sharing" or "Paused"; it says so in words for 5 s after a tap.
-        tapDescUntil("Sharing", expected = "Paused")
+        // The sharing button is an icon described by what a tap does; it says "Sharing" or "Paused" for 5 s after one.
+        tapDescUntil("Pause sharing", expected = "Paused")
         shot("sharing-paused")
-        tapDescUntil("Paused", expected = "Sharing")
+        tapDescUntil("Start sharing", expected = "Sharing")
 
         // Invite screen with a QR code, as a link several people can use (#53). Creating an invite
         // asks for the PIN once the last entry is old.
@@ -506,7 +506,7 @@ class CreateCircleTest {
         waitForHome()
 
         // Your profile, then your location history (#58).
-        (find(By.desc("Profile"), 10_000) ?: error("no Profile button")).click()
+        (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
         waitFor("Location history")
         shot("profile")
         waitFor("Location history").click()
@@ -524,7 +524,7 @@ class CreateCircleTest {
         try {
             waitForHome()
             shot("dark-home")
-            (find(By.desc("Profile"), 10_000) ?: error("no Profile button")).click()
+            (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
             waitFor("Location history")
             shot("dark-profile")
             waitFor("Location history").click()
