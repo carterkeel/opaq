@@ -417,7 +417,7 @@ fun MapPane(
  * (framing for that zoomed out to half a continent) and changes as it grows to full screen.
  */
 @Composable
-fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, frame: Dp, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0) {
+fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, frame: Dp, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0, placed: Boolean = true) {
     val pick by rememberUpdatedState(onPick)
     val interactions = remember {
         MapInteractions(MapInteractions.Standard) {
@@ -463,7 +463,9 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, f
     val shownLon = origin[1] + shown.value.x / 1e6
     val r = ripple.value
     val pop = kotlin.math.sin(PI * r).toFloat()
-    val area = placesToGeoJson(listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())))
+    // Before there's a place, nothing is drawn.
+    val drawnAt = if (placed) 1f else 0f
+    val area = placesToGeoJson(if (placed) listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())) else emptyList())
     val spot = buildJsonObject {
         put("type", "Point")
         putJsonArray("coordinates") { add(shownLon); add(shownLat) }
@@ -482,7 +484,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, f
             source = rememberGeoJsonSource(GeoJsonData.JsonString(tapped)),
             radius = const((6f + 30f * r).dp),
             color = const(Palette.Ultramarine),
-            opacity = const(0.3f * (1f - r)),
+            opacity = const(0.3f * (1f - r) * drawnAt),
         )
         CircleLayer(
             id = "pick-spot",
@@ -491,6 +493,8 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, f
             color = const(Palette.Ultramarine),
             strokeColor = const(Color.White),
             strokeWidth = const(2.dp),
+            opacity = const(drawnAt),
+            strokeOpacity = const(drawnAt),
         )
     }
     val nightCover = rememberNightPaint(mapState, darkMap)
@@ -503,7 +507,8 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, f
             mapState.setCameraPosition(to)
         }
         // Opens on the place, then keeps the area in view as its radius changes.
-        LaunchedEffect(mapState, radius) {
+        LaunchedEffect(mapState, radius, placed) {
+            if (!placed) return@LaunchedEffect
             val last = framed[0]
             val now = mapState.cameraPosition
             val untouched = last == null ||

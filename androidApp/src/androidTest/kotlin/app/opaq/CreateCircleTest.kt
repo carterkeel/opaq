@@ -318,10 +318,10 @@ class CreateCircleTest {
         shot("home")
 
         // Sharing toggle on the map.
-        // The sharing button is an icon described as "Sharing" or "Paused"; it says so in words for 5 s after a tap.
-        tapDescUntil("Sharing", expected = "Paused")
+        // The sharing button is an icon described by what a tap does; it says "Sharing" or "Paused" for 5 s after one.
+        tapDescUntil("Pause sharing", expected = "Paused")
         shot("sharing-paused")
-        tapDescUntil("Paused", expected = "Sharing")
+        tapDescUntil("Start sharing", expected = "Sharing")
 
         // Invite screen with a QR code, as a link several people can use (#53). Creating an invite
         // asks for the PIN once the last entry is old.
@@ -339,7 +339,11 @@ class CreateCircleTest {
         // Below the QR code, so a small screen has to scroll to them.
         scrollTo("Share link")
         // Short links (#195): the longer link for older versions is a tap away.
-        scrollTo("Compatibility issues?").click()
+        // A tap while the page is still settling after that swipe only stops it, so tap again if need be.
+        for (attempt in 1..3) {
+            scrollTo("Compatibility issues?").click()
+            if (find(By.text("Try a longer link"), 5_000) != null) break
+        }
         waitFor("Try a longer link")
         shot("invite-longer-link")
         waitFor("Copy longer link")
@@ -506,7 +510,7 @@ class CreateCircleTest {
         waitForHome()
 
         // Your profile, then your location history (#58).
-        (find(By.desc("Profile"), 10_000) ?: error("no Profile button")).click()
+        (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
         waitFor("Location history")
         shot("profile")
         waitFor("Location history").click()
@@ -524,7 +528,7 @@ class CreateCircleTest {
         try {
             waitForHome()
             shot("dark-home")
-            (find(By.desc("Profile"), 10_000) ?: error("no Profile button")).click()
+            (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
             waitFor("Location history")
             shot("dark-profile")
             waitFor("Location history").click()

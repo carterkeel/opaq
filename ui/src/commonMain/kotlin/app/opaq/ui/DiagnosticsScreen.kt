@@ -1,5 +1,9 @@
 package app.opaq.ui
 
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,7 +35,16 @@ fun DiagnosticsScreen(state: AppState, actions: Actions, onBack: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
-    LaunchedEffect(refresh, state.keepDiagnostics) { text = runCatching { actions.diagnosticsText() }.getOrDefault("") }
+    // Read again every few seconds while the screen is open, so new events show up.
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(refresh, state.keepDiagnostics, owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                text = runCatching { actions.diagnosticsText() }.getOrDefault("")
+                delay(5_000)
+            }
+        }
+    }
     val recent = remember(text) { text.lines().drop(3).filter { it.isNotBlank() }.takeLast(40).reversed() }
 
     var info by remember { mutableStateOf(false) }

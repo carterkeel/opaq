@@ -1,5 +1,9 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -125,6 +129,8 @@ fun PlacesScreen(state: AppState, onBack: () -> Unit, onOpen: (placeId: String?)
         }
         if (state.places.size < PlaceAlerts.MAX_PLACES) {
             SettingsRow("Add a place", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = { onOpen(null) })
+        } else {
+            Caption("You have ${PlaceAlerts.MAX_PLACES} places, the most Opaq can watch. Delete one to add another.", Gutter.padding(top = 8.dp))
         }
     }
     if (info) {
@@ -181,6 +187,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ?: (0.0 to 0.0)
     }
     var at by rememberSaveable { mutableStateOf(start) }
+    // Nobody's location is known yet: the map shows the world, and there's no place until it's tapped.
+    var placed by rememberSaveable { mutableStateOf(start != (0.0 to 0.0)) }
     // The person the place was last put on, and the name that filled in for them (replaced if you
     // pick someone else, kept once you've typed your own).
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
@@ -215,6 +223,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             return
         }
         at = loc.lat to loc.lon
+        placed = true
         picked = s.info.pubkey
         jump++
         // Name it after them, unless you've typed a name of your own.
@@ -247,6 +256,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     val last = stepIndex >= steps.lastIndex
     val stepDone = when (step) {
         PlaceStep.NAME -> name.isNotBlank()
+        PlaceStep.LOCATION -> placed
         PlaceStep.ALERTS -> onArrive || onLeave
         else -> true
     }
@@ -321,8 +331,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     )
                     DisposableEffect(Unit) { onDispose { mapSlot = null } }
                     Spacer(Modifier.height(8.dp))
-                    CenteredHeading("Radius · ${Format.radius(radius)}")
-                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                    CenteredHeading(if (placed) "Radius · ${Format.radius(radius)}" else "Tap the map to set the place")
+                    if (placed) RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
                 }
                 PlaceStep.CIRCLE -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                     StepTitle("Who should it watch?")
@@ -393,7 +403,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                 PlacePickerMap(
                     at.first, at.second, radius, LocalMapDark.current,
                     frame = with(density) { mapWidth.toDp() },
-                    onPick = { lat, lon -> at = lat to lon; picked = null },
+                    onPick = { lat, lon -> at = lat to lon; picked = null; placed = true },
+                    placed = placed,
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
                 )
@@ -429,8 +440,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                             MoveToSomeone(Modifier.padding(top = 8.dp)) { showAll = true }
                         }
                     }
-                    CenteredHeading("Radius · ${Format.radius(radius)}")
-                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                    CenteredHeading(if (placed) "Radius · ${Format.radius(radius)}" else "Tap the map to set the place")
+                    if (placed) RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
                 }
             }
         }
@@ -599,9 +610,10 @@ private fun StepBar(steps: List<PlaceStep>, current: Int, onJump: ((Int) -> Unit
                     label = "step bar",
                 )
                 Box(
+                    // Tall enough to tap easily when it opens a step; only a thin bar is drawn.
                     Modifier.weight(1f)
-                        .then(if (onJump != null) Modifier.clip(CircleShape).clickable(role = Role.Tab, onClickLabel = s.label) { onJump(i) } else Modifier)
-                        .padding(vertical = 8.dp),
+                        .then(if (onJump != null) Modifier.height(48.dp).selectable(i == current, role = Role.Tab) { onJump(i) }.semantics { contentDescription = s.label } else Modifier.padding(vertical = 8.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(fill))
                 }
@@ -630,6 +642,17 @@ private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Le
  */
 @Composable
 private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
+    // With very large text the words don't fit side by side, so they're a list instead.
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    var fits by remember { mutableStateOf(true) }
+    val widest = remember(options, style, density) { options.maxOf { measurer.measure(it.label, style, maxLines = 1).size.width } }
+    Box(Gutter.fillMaxWidth().onSizeChanged { fits = it.width / options.size >= widest + with(density) { 16.dp.roundToPx() } })
+    if (!fits) {
+        Column { options.forEach { option -> ChoiceRow(option.label, selected = option == selected, onClick = { onPick(option) }) } }
+        return
+    }
     // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
     // gutter as the text above, so the first choice lines up on the left and the last on the right.
     BoxWithConstraints(
@@ -656,9 +679,9 @@ private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPic
     }
 }
 
-/** A round button over the place map, in the app's surface colour like the history map's. */
+/** A round button over the place or history map, in the app's surface colour. */
 @Composable
-private fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,

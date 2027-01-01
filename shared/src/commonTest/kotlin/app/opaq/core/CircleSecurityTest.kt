@@ -723,7 +723,7 @@ class CircleSecurityTest {
         y.engine.acceptInvite(second, scannedInPerson = true)
         sync(a, y)
         assertTrue(a.engine.state.value.joinRequests.none { it.pubkey == y.me })
-        assertEquals("This invite was cancelled. Ask for a new one.", y.engine.state.value.joinRefusals.single().message)
+        assertEquals("This invite was canceled. Ask for a new one.", y.engine.state.value.joinRefusals.single().message)
     }
 
     @Test

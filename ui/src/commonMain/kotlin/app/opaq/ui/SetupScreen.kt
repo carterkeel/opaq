@@ -176,7 +176,7 @@ private fun StepTitle(title: String, text: String) {
 private fun ColumnScope.NameStep(state: AppState, actions: Actions, onNext: () -> Unit, onRestore: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(state.myName) }
     Spacer(Modifier.height(8.dp))
-    BigIcon(AppIcons.Add)
+    BigIcon(AppIcons.Person)
     StepTitle("What should people call you?", "Your name is shown only to people in your circles. There's no account and no phone number.")
     OutlinedTextField(
         value = name,
@@ -214,10 +214,11 @@ private fun AgeAndTerms() {
 @Composable
 private fun ColumnScope.PhotoStep(state: AppState, me: String, actions: Actions, platform: PlatformBridge, onNext: () -> Unit) {
     val info = avatarFor(state, me, me, state.myName)
-    StepTitle("Add a profile photo", "Optional. Use a photo, or your initial on a color you pick.")
+    // Your picture is this step's icon, at the top like the others'.
     Box(Modifier.clip(CircleShape).clickable { platform.pickProfilePhoto { if (it != null) actions.setAvatar(state.myColor, it) } }) {
         Avatar(info, size = 120.dp)
     }
+    StepTitle("Add a profile photo", "Optional. Use a photo, or your initial on a color you pick.")
     TonalButton(if (state.myPhoto == null) "Choose a photo" else "Change photo", { platform.pickProfilePhoto { if (it != null) actions.setAvatar(state.myColor, it) } }, icon = AppIcons.Camera)
     AvatarColorGrid(state.myName, me, state.myColor ?: AvatarColors.defaultIndex(me), photoSet = state.myPhoto != null, horizontalPadding = 0.dp) { actions.setAvatar(it, null) }
     Spacer(Modifier.height(24.dp))
@@ -273,6 +274,7 @@ private fun ColumnScope.CircleStep(
     // Read once, so the step doesn't change as it slides away right after making it.
     val made = remember { state.circles.firstOrNull() }
     if (made != null) {
+        BigIcon(AppIcons.Circles)
         StepTitle("Your circle", "A circle is a group that sees each other on the map, like your family.")
         Text("${made.name} is ready", style = MaterialTheme.typography.titleMedium)
         Caption("You can add more circles later, from the map.", textAlign = TextAlign.Center)
@@ -283,6 +285,7 @@ private fun ColumnScope.CircleStep(
     // Not saved: an invite link holds the invite's secret.
     var link by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    BigIcon(AppIcons.Circles)
     StepTitle("Your circle", "A circle is a group that sees each other on the map, like your family.")
     ChoiceCard("Create a circle", "Start one and invite people", AppIcons.Circles, selected = mode == CREATE) { onMode(CREATE) }
     AnimatedVisibility(mode == CREATE, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {

@@ -1,5 +1,10 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import app.opaq.core.model.DEFAULT_RELAYS
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalFocusManager
@@ -159,11 +164,11 @@ private fun ProfileHeader(info: AvatarInfo, title: String, subtitle: String?, on
  */
 @Composable
 private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation?, actions: Actions, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val today = remember { localDayStart(epochSeconds()) }
-    var points by remember(pubkey) { mutableStateOf<List<HistoryPoint>>(emptyList()) }
+    val today = rememberToday()
+    var points by remember(pubkey, today) { mutableStateOf<List<HistoryPoint>>(emptyList()) }
     val reload = rememberHistoryReload()
-    LaunchedEffect(pubkey, state.historyDays, loc?.time) {
-        if (state.historyDays > 0) points = reload.load(pubkey to state.historyDays) { actions.history(pubkey, today, localDayStart(today + 25 * 3600)) }
+    LaunchedEffect(pubkey, state.historyDays, loc?.time, today) {
+        if (state.historyDays > 0) points = reload.load(Triple(pubkey, state.historyDays, today)) { actions.history(pubkey, today, localDayStart(today + 25 * 3600)) }
     }
     val shown = remember(points, loc) { points.ifEmpty { listOfNotNull(loc?.let { HistoryPoint(it.time, it.lat, it.lon) }) } }
     val segments = remember(shown) { HistorySegments.build(shown) }
@@ -235,7 +240,7 @@ private fun ProfileScaffold(onBack: () -> Unit, content: @Composable ColumnScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit, onHistory: () -> Unit = {}) {
+fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit, onHistory: () -> Unit = {}, onEdit: () -> Unit = {}) {
     val circle = state.circles.firstOrNull { it.id == circleId }
     val member = circle?.members?.firstOrNull { it.pubkey == pubkey }
     if (circle == null || member == null) {
@@ -309,7 +314,8 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
                 AppIcons.Key,
             )
         }
-        if (!isMe) SettingsRow("Rename", "Only changes the name on your phone", AppIcons.Edit, onClick = { renaming = true })
+        if (isMe) SettingsRow("Edit your profile", "Your name, photo and color", AppIcons.Edit, onClick = onEdit)
+        else SettingsRow("Rename", "Only changes the name on your phone", AppIcons.Edit, onClick = { renaming = true })
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         SectionHeader(if (isMe) "Your device code" else "Device code")
@@ -476,10 +482,12 @@ fun AvatarColorGrid(name: String, me: String, selected: Int, photoSet: Boolean, 
                             .then(if (ring > 0.dp) Modifier.border(ring, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
                             .padding(if (isSelected) 5.dp else 0.dp)
                             .clip(CircleShape)
-                            .clickable { onPick(index) },
+                            .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onPick(index) })
+                            // The color and whether it's picked, rather than your initial twelve times.
+                            .semantics { contentDescription = AvatarColors.names[index] },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Avatar(AvatarInfo(me, name.ifBlank { "?" }, index, null, false), size = 44.dp, showVerified = false)
+                        Box(Modifier.clearAndSetSemantics {}) { Avatar(AvatarInfo(me, name.ifBlank { "?" }, index, null, false), size = 44.dp, showVerified = false) }
                     }
                 }
             }
@@ -519,8 +527,8 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Info) { longer = it }
-                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.Person) { multiUse = it }
+                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Clock, inGutter = true) { longer = it }
+                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.People, inGutter = true) { multiUse = it }
                         PrimaryButton("Create invite", { gate.require { actions.createInvite(circle.id, hours, multiUse) { link = it } } })
                     } else {
                         val secret = remember(current) { InviteLinks.decode(current)?.s }
@@ -543,13 +551,14 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             )
                         }
                         val works = if (max > 1) "Works for up to $max people" else "Works once"
-                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.")
+                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.", textAlign = TextAlign.Center)
                         Caption(
                             when {
                                 max > 1 -> "Used by $uses of $max people"
                                 uses > 0 || invite?.used == true -> "Used. Create a new invite for anyone else."
                                 else -> "Not used yet"
                             },
+                            textAlign = TextAlign.Center,
                         )
                         InfoCard {
                             Caption("Your device code")
@@ -582,10 +591,10 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                                 onDismiss = { showLongerLink = false },
                             )
                         }
-                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.")
+                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.", textAlign = TextAlign.Center)
                         if (secret != null) {
                             TextButton(
-                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite cancelled") } },
+                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite canceled") } },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Cancel this invite", color = MaterialTheme.colorScheme.error) }
                         }
@@ -718,7 +727,7 @@ fun JoinScreen(
                             Caption("This invite also uses these relays while you join:")
                             newRelays.forEach { Mono(it.removePrefix("wss://"), size = 14, color = MaterialTheme.colorScheme.onSurface) }
                         }
-                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay) { keepRelays = it }
+                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay, inGutter = true) { keepRelays = it }
                     }
                     OutlinedTextField(
                         value = name,
@@ -752,7 +761,7 @@ private fun ShortLinkStatus(lookup: InviteLookup?, onRetry: () -> Unit) {
                 CircularProgressIndicator()
                 Text("Finding the invite…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            is InviteLookup.Cancelled -> Text("This invite was cancelled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
+            is InviteLookup.Cancelled -> Text("This invite was canceled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
             InviteLookup.Offline, InviteLookup.NotFound -> {
                 Text(
                     if (lookup == InviteLookup.Offline) {
@@ -868,6 +877,8 @@ fun SettingsSectionScreen(
     var showRelays by rememberSaveable { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmRemovePin by remember { mutableStateOf(false) }
+    var confirmRelays by remember { mutableStateOf(false) }
     val gate = LocalPinGate.current
     val platform = LocalPlatform.current
     var appIcon by remember { mutableStateOf(platform.appIcon) }
@@ -875,11 +886,11 @@ fun SettingsSectionScreen(
     ScreenScaffold(section.title, onBack) {
         when (section) {
             SettingsSection.Sharing -> {
-                SwitchRow("Share my location", "With everyone in your circles", state.sharing, AppIcons.LocationPin) { actions.setSharing(it) }
+                SwitchRow("Share my location", if (state.sharing) "With everyone in your circles" else "Off. Nobody sees where you are", state.sharing, AppIcons.LocationPin) { actions.setSharing(it) }
                 SwitchRow("Share battery level", "Shown next to your status", state.shareBattery, AppIcons.Battery) { actions.setShareBattery(it) }
                 sharingSettings.forEach { item ->
                     if (item.checked != null) {
-                        SwitchRow(item.title, item.detail, item.checked, item.icon, item.onCheckedChange)
+                        SwitchRow(item.title, item.detail, item.checked, item.icon, onChange = item.onCheckedChange)
                     } else {
                         SettingsRow(item.title, item.detail, item.icon, onClick = if (item.action != null) item.onAction else null) {
                             if (item.action != null) TextButton(onClick = item.onAction) { Text(item.action) }
@@ -893,12 +904,6 @@ fun SettingsSectionScreen(
                         state.sleepWhileStill,
                         AppIcons.Battery,
                     ) { actions.setSleepWhileStill(it) }
-                }
-                AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    Column {
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        SettingsRow("Stop sharing with everyone", icon = AppIcons.Leave, titleColor = MaterialTheme.colorScheme.error, onClick = { actions.setSharing(false) })
-                    }
                 }
             }
 
@@ -937,7 +942,7 @@ fun SettingsSectionScreen(
             SettingsSection.Privacy -> {
                 SettingsRow(
                     "Location history",
-                    "${Format.historyDays(state.historyDays)} · kept only on this phone",
+                    if (state.historyDays == 0) "Off" else "${Format.historyDays(state.historyDays)} · kept only on this phone",
                     AppIcons.History,
                     onClick = { showHistoryDays = true },
                 )
@@ -951,7 +956,7 @@ fun SettingsSectionScreen(
                     SettingsRow("Set a PIN", "Asked before backups, invites and other sensitive changes. Never to open the app.", AppIcons.Lock, onClick = { platform.confirmOwnerThen { settingPin = true } })
                 } else {
                     SettingsRow("Change PIN", "Asked before backups, invites and other sensitive changes", AppIcons.Lock, onClick = { gate.require { settingPin = true } })
-                    SettingsRow("Remove PIN", null, AppIcons.Close, onClick = { gate.require { platform.forgetBiometrics(); actions.removePin() } })
+                    SettingsRow("Remove PIN", null, AppIcons.Close, onClick = { confirmRemovePin = true })
                     BiometricSwitch(state, actions)
                 }
                 SettingsRow("Security log", "Backups made, PIN changes and resets on this phone", AppIcons.Log, onClick = onSecurityLog)
@@ -1001,18 +1006,30 @@ fun SettingsSectionScreen(
                                 }
                             }
                         }
+                        val addable = RelayUrls.isAllowed(newRelay)
+                        val known = RelayUrls.clean(newRelay) in state.relays
                         Row(Modifier.padding(start = 72.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = newRelay,
                                 onValueChange = { newRelay = it.trim() },
-                                label = { Text("wss://relay.example") },
+                                label = { Text("Relay address") },
+                                placeholder = { Text("wss://relay.example") },
+                                // Why + is grey, once there's something typed.
+                                supportingText = when {
+                                    newRelay.isEmpty() || (addable && !known) -> null
+                                    known -> ({ Text("That relay is already on the list.") })
+                                    else -> ({ Text("Use an address that starts with wss://") })
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = { val add = newRelay; gate.require { actions.setRelays(state.relays + add); newRelay = "" } }, enabled = RelayUrls.isAllowed(newRelay)) {
+                            IconButton(onClick = { val add = newRelay; gate.require { actions.setRelays(state.relays + add); newRelay = "" } }, enabled = addable && !known) {
                                 Icon(AppIcons.Add, contentDescription = "Add relay")
                             }
+                        }
+                        if (state.relays.toSet() != DEFAULT_RELAYS.toSet()) {
+                            TextButton(onClick = { confirmRelays = true }, modifier = Modifier.padding(start = 60.dp)) { Text("Use Opaq's default relays") }
                         }
                     }
                 }
@@ -1051,6 +1068,25 @@ fun SettingsSectionScreen(
             destructive = true,
             onConfirm = { confirmDelete = null; gate.require { actions.deleteCircle(id) } },
             onDismiss = { confirmDelete = null },
+        )
+    }
+    if (confirmRemovePin) {
+        ConfirmSheet(
+            title = "Remove your PIN?",
+            text = "Anyone holding this phone unlocked could then invite people, approve them and change security settings. Backups need a PIN, so you'd have to set one again to make one.",
+            confirm = "Remove PIN",
+            destructive = true,
+            onConfirm = { confirmRemovePin = false; gate.require { platform.forgetBiometrics(); actions.removePin() } },
+            onDismiss = { confirmRemovePin = false },
+        )
+    }
+    if (confirmRelays) {
+        ConfirmSheet(
+            title = "Use the default relays?",
+            text = "Your list is replaced with ${DEFAULT_RELAYS.joinToString(", ") { it.removePrefix("wss://") }}. People in your circles need at least one relay in common with you.",
+            confirm = "Use default relays",
+            onConfirm = { confirmRelays = false; gate.require { actions.setRelays(DEFAULT_RELAYS) } },
+            onDismiss = { confirmRelays = false },
         )
     }
     if (settingPin) SetPinSheet(actions, if (state.pin == null) "Set a PIN" else "Change PIN") { settingPin = false }
@@ -1340,7 +1376,7 @@ const val REPORT_URL = "https://opaq.me/report"
 internal fun DirectionsSheet(name: String, loc: MemberLocation, onDismiss: () -> Unit) {
     val platform = LocalPlatform.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text("Directions to $name", style = MaterialTheme.typography.titleMedium, modifier = Gutter)
+        Text("Directions to $name", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
         Caption(
             "Directions go to where they were at their last update. The map app you pick will see the destination.",
             Gutter.padding(top = 4.dp, bottom = 8.dp),

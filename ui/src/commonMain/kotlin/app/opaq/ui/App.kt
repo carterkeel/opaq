@@ -252,7 +252,7 @@ fun OpaqScreens(
                                   // width, centred, like Signal. The history map uses the whole width.
                                   Box(if (route is Route.History) Modifier.fillMaxSize() else Modifier.fillMaxHeight().widthIn(max = MAX_CONTENT_WIDTH)) {
                                     when (route) {
-                                        is Route.Profile -> ProfileScreen(state, me, route.circleId, route.pubkey, actions, ::pop, onHistory = { push(Route.History(route.circleId, route.pubkey)) })
+                                        is Route.Profile -> ProfileScreen(state, me, route.circleId, route.pubkey, actions, ::pop, onHistory = { push(Route.History(route.circleId, route.pubkey)) }, onEdit = { push(Route.EditProfile) })
                                         is Route.History -> HistoryScreen(state, me, route.circleId, route.pubkey, actions, ::pop)
                                         is Route.Add -> AddScreen(state, me, route.circleId, actions, ::pop)
                                         is Route.Join -> JoinScreen(
