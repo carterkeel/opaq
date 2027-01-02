@@ -6,7 +6,6 @@ import app.opaq.core.crypto.MlKem
 import app.opaq.core.crypto.MlKemSizes
 import app.opaq.core.crypto.PlatformCrypto
 import app.opaq.core.crypto.constantTimeEquals
-import app.opaq.core.crypto.fromBase64
 import app.opaq.core.crypto.fromBase64Url
 import app.opaq.core.crypto.hexToBytes
 import app.opaq.core.crypto.toBase64Url
@@ -262,7 +261,7 @@ class Engine(
     /** A new install's state: a new identity and the current default relays. */
     private fun newState() = AppState(identitySecretHex = KeyPair.generate().secret.toHex(), relayDefaultsVersion = RELAY_DEFAULTS_CHANGES.size)
 
-    private fun decode(data: String): AppState? = runCatching { json.decodeFromString(AppState.serializer(), data) }.getOrNull()?.withNewDefaultRelays()
+    private fun decode(data: String): AppState? = runCatching { json.decodeFromString(AppState.serializer(), data) }.getOrNull()?.withNewDefaultRelays()?.withoutBadPhotos()
 
     val myPubkey: String get() = identity.publicHex
 
@@ -1426,7 +1425,7 @@ class Engine(
         if (_recovery.value == null) requireAuthorized()
         // Decrypting first means a wrong passphrase or damaged file changes nothing at all.
         val decrypted = Backups.toState(Backups.decrypt(text, passphrase))
-        val restored = decrypted.copy(
+        val restored = decrypted.withoutBadPhotos().copy(
             profileChangedAt = now(),
             consentAt = now(),
             // Keep this phone's PIN and log; record the restore.
@@ -1855,7 +1854,7 @@ class Engine(
             if (body.pub != event.pubkey) return
         } else if (CircleCrypto.profilePublisher(target.key, body.from, target.epoch).publicHex != event.pubkey) return
         rememberKem(body.from, body.kem)
-        // Only a JPEG, the one format either app sends, reaches the image decoder (#212).
+        // Only a small JPEG, the kind either app sends, reaches the image decoder (#212, Photos.kt).
         val photo = body.photo?.takeIf { it.length <= CircleCrypto.MAX_PHOTO_CHARS && isJpeg(it) }
         update { s ->
             val existing = s.profiles[body.from]
@@ -2685,16 +2684,6 @@ internal fun plausibleLocation(loc: MemberLocation): MemberLocation? {
         // Only a resting phone's own still update says so, and never from after the update itself.
         restingSince = loc.restingSince?.takeIf { loc.activity == Activity.STILL && it in 1..loc.time },
     )
-}
-
-/** Whether a base64 profile photo is a JPEG, the only format either app sends (#212). */
-internal fun isJpeg(base64: String): Boolean {
-    val bytes = try {
-        base64.fromBase64()
-    } catch (_: IllegalArgumentException) {
-        return false
-    }
-    return bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
 }
 
 /**

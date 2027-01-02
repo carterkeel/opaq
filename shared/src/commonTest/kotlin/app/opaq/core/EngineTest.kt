@@ -1,11 +1,13 @@
 package app.opaq.core
 
+import app.opaq.core.crypto.toBase64
 import app.opaq.core.crypto.toHex
 import app.opaq.core.model.AppState
 import app.opaq.core.model.MAP_AUTO
 import app.opaq.core.model.MAP_DARK
 import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.Member
+import app.opaq.core.model.MemberProfile
 import app.opaq.core.model.mapModeOrDefault
 import app.opaq.core.model.THEME_DARK
 import app.opaq.core.model.THEME_MIDNIGHT
@@ -208,5 +210,40 @@ class EngineTest {
         // Not with a key this phone knows was replaced, and not for a circle it isn't in.
         assertFalse(a.canInvite(c.copy(stale = true)))
         assertFalse(a.canInvite(c.copy(members = listOf(Member("f".repeat(64), "Nobody")))))
+    }
+
+    @Test
+    fun photosSavedBeforeThePhotoCheckAreDroppedOnStart() {
+        val good = SamplePhotos.ios.toBase64()
+        val bad = SamplePhotos.claiming(SamplePhotos.ios, 20_000, 20_000).toBase64()
+        val saved = engine().state.value.copy(
+            myPhoto = bad,
+            profiles = mapOf(
+                "a" to MemberProfile("Ana", photo = good, updated = clock),
+                "b" to MemberProfile("Ben", photo = bad, updated = clock),
+                "c" to MemberProfile("Cy", updated = clock),
+            ),
+        )
+        val store = MemoryStore().apply { data = kotlinx.serialization.json.Json.encodeToString(AppState.serializer(), saved) }
+        val s = engine(store).state.value
+        assertEquals(good, s.profiles["a"]?.photo, "a photo that passes is kept")
+        assertNull(s.profiles["b"]?.photo, "a saved photo claiming 20,000 px still reaches the decoder")
+        assertEquals("Ben", s.profiles["b"]?.name, "the rest of the profile stays")
+        assertEquals(saved.profiles["c"], s.profiles["c"])
+        assertNull(s.myPhoto)
+        assertEquals(saved.identitySecretHex, s.identitySecretHex, "check: the saved state was loaded")
+    }
+
+    @Test
+    fun aBackupsPhotoIsCheckedToo() = runTest {
+        val e = engine()
+        e.setMyName("Me")
+        // setAvatar only limits the length: the photo picker makes the JPEG.
+        e.setAvatar(null, SamplePhotos.claiming(SamplePhotos.android, 20_000, 20_000).toBase64())
+        e.setPin("2468")
+        val restored = engine()
+        restored.importBackup(e.exportBackup("correct horse battery"), "correct horse battery")
+        assertEquals("Me", restored.state.value.myName, "check: the backup was restored")
+        assertNull(restored.state.value.myPhoto)
     }
 }
