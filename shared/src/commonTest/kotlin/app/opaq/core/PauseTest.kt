@@ -1,7 +1,13 @@
 package app.opaq.core
 
+import app.opaq.core.model.sharingButton
+import app.opaq.core.model.SharingButton
+import app.opaq.core.model.Circle
+import app.opaq.core.model.AppState
 import app.opaq.core.model.Activity
 import app.opaq.core.model.MemberLocation
+import app.opaq.core.model.sharingCircles
+import app.opaq.core.model.sharingWithCount
 import app.opaq.core.protocol.InviteLinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +71,31 @@ class PauseTest {
         joiner.engine.confirmCircle(c.id)
         sync(admin, joiner)
         return c.id
+    }
+
+    @Test
+    fun onlyPeopleWhoSeeMyLocationAreCounted() = runTest {
+        val me = Phone("Me")
+        val family = Phone("Family member")
+        val work = Phone("Coworker")
+        val home = circleWith(me, family, "Family")
+        val office = circleWith(me, work, "Work")
+        fun count() = me.engine.state.value.sharingWithCount(me.me)
+        assertEquals(2, count())
+        clock += Engine.CONSENT_EVERY_SECONDS
+        assertTrue(me.engine.consentDue())
+
+        me.engine.setCirclePaused(office, true)
+        assertEquals(1, count(), "people in a paused circle see nothing, so they aren't counted")
+        assertEquals(listOf("Family"), me.engine.state.value.sharingCircles().map { it.name })
+        me.engine.setCirclePaused(home, true)
+        assertEquals(0, count())
+        assertFalse(me.engine.consentDue(), "no reminder while every circle is paused")
+
+        me.engine.setCirclePaused(home, false)
+        assertEquals(1, count())
+        me.engine.setSharing(false)
+        assertEquals(0, count(), "sharing with everyone is off")
     }
 
     @Test
@@ -148,5 +179,21 @@ class PauseTest {
         me.engine.housekeeping()
         assertTrue(me.circle(id).paused)
         assertFalse(me.engine.state.value.sharing)
+    }
+
+    @Test
+    fun theSharingButtonIsOnOnlyWhenTheCircleShownGetsYourLocation() {
+        fun circle(id: String, paused: Boolean = false, confirmed: Boolean = true) =
+            Circle(id = id, name = id, keyHex = "", epoch = 1, adminPubkey = "me", members = emptyList(), paused = paused, confirmed = confirmed)
+        val open = circle("a"); val paused = circle("b", paused = true); val new = circle("c", confirmed = false)
+        val s = AppState(identitySecretHex = "", sharing = true, circles = listOf(open, paused, new))
+        assertEquals(SharingButton.ON, s.sharingButton(open, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.ON, s.sharingButton(null, hasLocation = true, blocked = false), "Everyone: one circle gets it")
+        assertEquals(SharingButton.THIS_CIRCLE_PAUSED, s.sharingButton(paused, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.NOT_STARTED, s.sharingButton(new, hasLocation = true, blocked = false))
+        assertEquals(SharingButton.NO_LOCATION, s.sharingButton(open, hasLocation = false, blocked = false))
+        assertEquals(SharingButton.BLOCKED, s.sharingButton(open, hasLocation = true, blocked = true))
+        assertEquals(SharingButton.PAUSED, s.copy(sharing = false).sharingButton(open, hasLocation = false, blocked = true), "turning it on comes first")
+        assertEquals(SharingButton.CIRCLES_PAUSED, s.copy(circles = listOf(paused)).sharingButton(null, hasLocation = true, blocked = false))
     }
 }

@@ -141,30 +141,35 @@ class EngineTest {
     fun savedStatesGetDefaultRelayChangesOnce() = runTest {
         val store = MemoryStore()
         val a = engine(store)
-        val now = listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social")
+        val now = listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io")
         suspend fun savedAt(version: Int, relays: List<String>): Engine {
             a.setRelays(relays)
             store.data = store.data!!.replace(Regex("\"relayDefaultsVersion\":\\d+"), "\"relayDefaultsVersion\":$version")
             return engine(store)
         }
         // Saved before offchain.pub was a default: gets it, then loses it with damus and nostr.mom (#165),
-        // bitcoiner.social is swapped for angor.io, and angor.io for nos.social.
+        // bitcoiner.social is swapped for angor.io, angor.io for nos.social, and nos.social dropped.
         assertEquals(now, savedAt(0, listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom")).state.value.relays)
         // Saved with the previous defaults, plus a relay the user added themselves, which stays.
         val b = savedAt(1, listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub", "wss://my.relay"))
-        assertEquals(listOf("wss://nos.lol", "wss://relay.primal.net", "wss://my.relay", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social"), b.state.value.relays)
-        // Saved with bitcoiner.social as a default: swapped for angor.io, then nos.social.
+        assertEquals(listOf("wss://nos.lol", "wss://relay.primal.net", "wss://my.relay", "wss://relay.snort.social", "wss://relay.coinos.io"), b.state.value.relays)
+        // Saved with bitcoiner.social as a default: swapped for angor.io, then nos.social, then dropped.
         assertEquals(now, savedAt(2, listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://nostr.bitcoiner.social")).state.value.relays)
-        // Saved with angor.io as a default: swapped for nos.social, keeping a relay the user added.
+        // Saved with angor.io as a default: swapped for nos.social and then without it, keeping a relay the user added.
         assertEquals(
-            listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://my.relay", "wss://relay.nos.social"),
+            listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://my.relay"),
             savedAt(3, listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.angor.io", "wss://my.relay")).state.value.relays,
         )
         // Changing the list afterwards sticks: nothing is added or removed on the next launch.
         b.setRelays(listOf("wss://relay.damus.io", "wss://nos.lol"))
         assertEquals(listOf("wss://relay.damus.io", "wss://nos.lol"), engine(store).state.value.relays)
         // Someone who kept only relays that were removed gets the new defaults in their place.
-        assertEquals(listOf("wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social"), savedAt(1, listOf("wss://relay.damus.io")).state.value.relays)
+        assertEquals(listOf("wss://relay.snort.social", "wss://relay.coinos.io"), savedAt(1, listOf("wss://relay.damus.io")).state.value.relays)
+        // Saved with nos.social as a default (it refused every update): dropped, a relay the user added kept.
+        assertEquals(
+            listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://my.relay"),
+            savedAt(4, listOf("wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.coinos.io", "wss://relay.nos.social", "wss://my.relay")).state.value.relays,
+        )
         // New installs start with the current defaults, and removing one there sticks too.
         val freshStore = MemoryStore()
         val c = engine(freshStore)

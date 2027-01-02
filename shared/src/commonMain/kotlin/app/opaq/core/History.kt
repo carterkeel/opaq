@@ -110,14 +110,25 @@ class LocationHistory(private val files: HistoryFiles) {
      * (they left your circles, so you stop keeping their history). [keepDays] 0 deletes it all.
      */
     suspend fun prune(now: Long, keepDays: Int, keepPubkeys: Set<String>) = mutex.withLock {
-        val oldest = day(now) - keepDays + 1
+        val oldest = oldestKept(now, keepDays)
         val prefixes = keepPubkeys.map { prefix(it) }.toSet()
         files.list().filter { it.startsWith("h-") }.forEach { name ->
             val prefix = name.substringBeforeLast('-') + "-"
             val d = name.substringAfterLast('-').toLongOrNull()
-            if (keepDays <= 0 || d == null || d < oldest || prefix !in prefixes) files.delete(name)
+            if (d == null || d < oldest || prefix !in prefixes) files.delete(name)
         }
-        lastKept.keys.retainAll(keepPubkeys)
+        // Forget points whose file is gone too: after history is turned off and on again, someone who
+        // stayed put would otherwise be thinned against a point that no longer exists.
+        lastKept.entries.removeAll { (pubkey, last) -> pubkey !in keepPubkeys || (last != null && day(last.t) < oldest) }
+    }
+
+    /** The first day kept when keeping [keepDays]; 0 keeps none. */
+    private fun oldestKept(now: Long, keepDays: Int): Long = if (keepDays <= 0) Long.MAX_VALUE else day(now) - keepDays + 1
+
+    /** How many different days [prune] with [keepDays] would delete for being too old. */
+    suspend fun daysBefore(now: Long, keepDays: Int): Int = mutex.withLock {
+        val oldest = oldestKept(now, keepDays)
+        files.list().filter { it.startsWith("h-") }.mapNotNull { it.substringAfterLast('-').toLongOrNull() }.filter { it < oldest }.distinct().size
     }
 
     /** Deletes all history, e.g. when its key is replaced. */

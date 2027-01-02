@@ -72,7 +72,8 @@ import platform.darwin.dispatch_get_main_queue
  * relaunch the app after a reboot or force-quit once the phone moves about 500 m.
  *
  * With Always access and "Sleep while still" on (off by default), a phone that has stayed still for two minutes sleeps (#170): one last update
- * says since when, location updates and the session stop and iOS suspends Opaq. Viewers show "here for 3 h".
+ * says since when and location updates stop; the session stays held, because iOS refuses to
+ * start a new one in the background ("started while not in use"), and a wake-up without it froze for hours. Viewers show "here for 3 h".
  * Leaving the geofence, a significant location change or opening the app wakes it.
  *
  * Two things stand in for Android's significant-motion sensor, so a walk or drive is noticed
@@ -140,6 +141,14 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     /** Holds the location permission Opaq uses, alongside [backgroundSession], as Apple asks. */
     private var serviceSession: CLServiceSession? = null
 
+    /**
+     * iOS said [backgroundSession] was started while Opaq wasn't in use, so it doesn't keep Opaq
+     * running: a new session can only be started from the foreground, and a wake-up or relaunch in the
+     * background gets one that does nothing. Logs (Dec 2026) showed Opaq then frozen for hours from
+     * 10 to 25 s after the phone stopped, before it could send its resting update.
+     */
+    private var sessionRefused = false
+
     /** What iOS last said about [backgroundSession], to log changes only. */
     private var sessionNote: String? = null
 
@@ -160,12 +169,12 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
     val hasAlways: Boolean get() = authorization.value == kCLAuthorizationStatusAuthorizedAlways
 
     /**
-     * The background session is held whenever sharing is on and the phone isn't asleep (#170),
-     * with Always access too: a log showed iOS ending Opaq minutes after it left the screen without
-     * it. (Settings → Sharing used to have a "Show blue location pill" switch; its old answer,
+     * The background session is held whenever sharing is on, with Always access too, and through
+     * sleep (#170): iOS won't start one while Opaq is in the background, so dropping it to sleep left
+     * every wake-up without it, and logs showed Opaq frozen for hours after waking. (Settings → Sharing used to have a "Show blue location pill" switch; its old answer,
      * stored as `showLocationIndicator`, is no longer read.)
      */
-    private val wantsSession: Boolean get() = !sleeping
+    private val wantsSession: Boolean get() = true
 
     init {
         manager.delegate = delegate
@@ -285,9 +294,17 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
                 // No fixes for a while means the phone stopped: report it, don't keep saying "Driving".
                 policy.refresh(now)
                 adjustAccuracy()
-                val goingToSleep = !sleeping && canSleep && now >= awakeUntil && policy.shouldSleep(now, if (now < relaunchUntil) MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS else MotionPolicy.SLEEP_AFTER_SECONDS)
+                // Without a working session iOS suspends Opaq 10 to 25 s after it goes still (logs, Dec 2026),
+                // so it sleeps at once, the resting update being the one that says it stopped.
+                val goingToSleep = !sleeping && canSleep && when {
+                    sessionRefused -> policy.shouldSleep(now, after = 0, stillUpdateFirst = false)
+                    now < awakeUntil -> false
+                    else -> policy.shouldSleep(now, if (now < relaunchUntil) MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS else MotionPolicy.SLEEP_AFTER_SECONDS)
+                }
                 // An update that reached no relay is replaced as soon as one would get through, rather
                 // than at the next interval: the relays never saw the missed one.
+                // A drive held through a stop ends here, so the resting update says still, and since when.
+                if (goingToSleep) policy.endStoppedDrive(now)
                 if (!sleeping && (goingToSleep || policy.shouldPublish(now) || (missed && engine.canPublishNow()))) {
                     val battery = batteryPercent()
                     val status = if (battery != null && battery <= 5) MemberLocation.LOW_BATTERY else null
@@ -324,7 +341,6 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         sleptSinceTick = true
         engine.diagnostic("Sleeping while still: waiting for movement")
         manager.stopUpdatingLocation()
-        stopBackgroundSession(log = false)
     }
 
     /** Back from [sleep]: movement, the app opened, a locate request, or no longer Always access. */
@@ -335,13 +351,25 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         // Woken after hours of sleep: the first tick isn't a freeze either.
         sleptSinceTick = true
         engine.diagnostic("Awake: $why")
-        startBackgroundSession()
+        startBackgroundSession() // normally still held: only a relaunch can be without it
         manager.startUpdatingLocation()
         wake.trySend(Unit)
     }
 
-    /** Opaq came to the screen: a sleeping phone starts collecting fixes again. */
-    fun appOpened() = wakeUp("app opened")
+    /**
+     * Opaq came to the screen: a sleeping phone starts collecting fixes again. An awake one whose
+     * session iOS refused (started in the background, [sessionRefused]) gets a new one now, which
+     * iOS accepts from the foreground, rather than sleeping at once while on screen.
+     */
+    fun appOpened() {
+        // The session is held through sleep (#277), so a sleeping phone can wake still holding the refused one.
+        wakeUp("app opened")
+        if (!sessionRefused || publishJob?.isActive != true) return
+        stopBackgroundSession(log = false)
+        startBackgroundSession()
+        awakeUntil = nowSeconds() + MotionPolicy.SLEEP_AFTER_SECONDS
+        engine.diagnostic("Background session: restarted, app opened")
+    }
 
     /**
      * Opaq left the screen. A phone that was woken just by opening the app and is still where it
@@ -384,6 +412,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
             else CLServiceSessionAuthorizationRequirementWhenInUse,
         )
         backgroundSession = CLBackgroundActivitySession.backgroundActivitySessionWithQueue(dispatch_get_main_queue()) { d: CLBackgroundActivitySessionDiagnostic? ->
+            sessionRefused = d?.insufficientlyInUse == true
             val note = d?.let {
                 listOfNotNull(
                     "location off for Opaq".takeIf { _ -> it.authorizationDenied },
@@ -408,6 +437,7 @@ class IosLocationService(private val engine: Engine, private val scope: Coroutin
         serviceSession?.invalidate()
         serviceSession = null
         sessionNote = null
+        sessionRefused = false
     }
 
     /**

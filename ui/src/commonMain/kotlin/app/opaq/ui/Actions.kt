@@ -60,6 +60,9 @@ class Actions(
         }
     }
 
+    /** How many days of history keeping only [days] would delete now. */
+    suspend fun historyDaysLost(days: Int): Int = withContext(Dispatchers.Default) { engine.historyDaysLost(days) }
+
     fun setHistoryDays(days: Int) = launchAction { engine.setHistoryDays(days) }
 
     /** Saves an alert area (#151); [done] runs once it's saved, [failed] if it couldn't be. */
@@ -126,6 +129,9 @@ class Actions(
         engine.acceptInvite(invite, scannedInPerson, codesMatch, keepRelays)
         engine.setSetupDone()
     }
+
+    /** Stops waiting for someone to let us into a circle. */
+    fun cancelJoin(circleId: String) = launchAction { engine.cancelJoin(circleId) }
 
     fun dismissJoinRefusal(circleId: String) = launchAction { engine.dismissJoinRefusal(circleId) }
 

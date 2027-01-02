@@ -35,11 +35,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.first
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
@@ -99,7 +99,7 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
     val gate = LocalPinGate.current
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     var directions by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
 
@@ -127,7 +127,6 @@ fun PersonMenu(state: AppState, me: String, circleId: String, pubkey: String, ac
                 Surface(
                     shape = remember(below, arrowX) { Bubble(below, arrowX) },
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
                     shadowElevation = 10.dp,
                     modifier = Modifier.widthIn(min = 232.dp, max = 300.dp),
                 ) {
@@ -321,7 +320,6 @@ internal fun GroupBubble(
         Surface(
             shape = remember(below, arrowX) { Bubble(below, arrowX) },
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
             shadowElevation = 10.dp,
             modifier = Modifier
                 .graphicsLayer {
@@ -370,16 +368,18 @@ internal fun GroupBubble(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    StatusLine(Format.status(loc, now), Format.battery(loc, now))
+                                    // Paused, your phone still knows where you are, but nobody here sees it.
+                                    val paused = id == me && ring(id) == Format.Ring.OFFLINE
+                                    StatusLine(if (paused) "Sharing paused" else Format.status(loc, now), if (paused) null else Format.battery(loc, now))
                                 }
                                 androidx.compose.material3.IconButton(onClick = { onProfile(id) }) {
-                                    Icon(AppIcons.Info, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(AppIcons.Info, contentDescription = profileLabel(id == me, info.name), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                     if (scroll.canScrollForward) {
-                        val ground = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
+                        val ground = MaterialTheme.colorScheme.surface
                         androidx.compose.foundation.layout.Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(44.dp)
                                 .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground.copy(alpha = 0.85f), ground))),

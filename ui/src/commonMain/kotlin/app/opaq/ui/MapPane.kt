@@ -33,6 +33,7 @@ import app.opaq.core.GeoPoint
 import app.opaq.core.HistoryPath
 import app.opaq.core.MapRoad
 import app.opaq.core.PathMap
+import app.opaq.core.PlaceAlerts
 import app.opaq.core.HistoryPoint
 import app.opaq.core.HistorySegment
 import app.opaq.core.LocationHistory
@@ -44,6 +45,7 @@ import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.Place
 import app.opaq.core.model.Precision
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -58,6 +60,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.unit.DpOffset
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -406,9 +410,14 @@ fun MapPane(
  * ([onPick]). The area is drawn true to scale round [lat], [lon]. Changing [jump] means [lat], [lon]
  * may be off screen (someone was picked from the row under the map): the map moves there and the
  * area goes straight to it, rather than gliding across.
+ *
+ * The map opens on the area and follows its [radius] until you move it yourself; after that it
+ * only zooms out, when the area outgrows it. [frame] is the width the area is framed for: the
+ * map's own place on the page, not its size right now, which starts at nothing as it slides in
+ * (framing for that zoomed out to half a continent) and changes as it grows to full screen.
  */
 @Composable
-fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0) {
+fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, frame: Dp, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0, placed: Boolean = true) {
     val pick by rememberUpdatedState(onPick)
     val interactions = remember {
         MapInteractions(MapInteractions.Standard) {
@@ -454,7 +463,9 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
     val shownLon = origin[1] + shown.value.x / 1e6
     val r = ripple.value
     val pop = kotlin.math.sin(PI * r).toFloat()
-    val area = placesToGeoJson(listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())))
+    // Before there's a place, nothing is drawn.
+    val drawnAt = if (placed) 1f else 0f
+    val area = placesToGeoJson(if (placed) listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())) else emptyList())
     val spot = buildJsonObject {
         put("type", "Point")
         putJsonArray("coordinates") { add(shownLon); add(shownLat) }
@@ -473,7 +484,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             source = rememberGeoJsonSource(GeoJsonData.JsonString(tapped)),
             radius = const((6f + 30f * r).dp),
             color = const(Palette.Ultramarine),
-            opacity = const(0.3f * (1f - r)),
+            opacity = const(0.3f * (1f - r) * drawnAt),
         )
         CircleLayer(
             id = "pick-spot",
@@ -482,24 +493,34 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             color = const(Palette.Ultramarine),
             strokeColor = const(Color.White),
             strokeWidth = const(2.dp),
+            opacity = const(drawnAt),
+            strokeOpacity = const(drawnAt),
         )
     }
     val nightCover = rememberNightPaint(mapState, darkMap)
     BoxWithConstraints(modifier) {
-        val widthDp = maxWidth.value.toDouble()
-        // The area about a third of the map's width across.
-        fun framingZoom(): Double {
-            val metersPerDp = radius * 2 / (widthDp / 3)
-            return kotlin.math.log2(40_075_016.686 * cos(lat * PI / 180) / (512.0 * metersPerDp)).coerceIn(2.0, 18.0)
+        // Where the map was last put by the code below, to tell whether someone has moved it since.
+        val framed = remember { arrayOfNulls<CameraPosition>(1) }
+        fun frameArea() {
+            val to = CameraPosition(center = Position(lon, lat), zoom = PlaceAlerts.zoomFor(lat, radius, frame.value / 3.0))
+            framed[0] = to
+            mapState.setCameraPosition(to)
         }
-        LaunchedEffect(mapState) {
-            // Open on the place.
-            mapState.setCameraPosition(CameraPosition(center = Position(lon, lat), zoom = framingZoom()))
+        // Opens on the place, then keeps the area in view as its radius changes.
+        LaunchedEffect(mapState, radius, placed) {
+            if (!placed) return@LaunchedEffect
+            val last = framed[0]
+            val now = mapState.cameraPosition
+            val untouched = last == null ||
+                (abs(now.zoom - last.zoom) < 0.01 && abs(now.center.latitude - last.center.latitude) < 1e-5 && abs(now.center.longitude - last.center.longitude) < 1e-5)
+            if (untouched || now.zoom > PlaceAlerts.zoomFor(lat, radius, frame.value * 0.9)) frameArea()
         }
         LaunchedEffect(jump) {
             if (jump == jumped[0]) return@LaunchedEffect
             jumped[0] = jump
-            mapState.animateCamera(CameraUpdate(center = Position(lon, lat), zoom = framingZoom()))
+            val zoom = PlaceAlerts.zoomFor(lat, radius, frame.value / 3.0)
+            mapState.animateCamera(CameraUpdate(center = Position(lon, lat), zoom = zoom))
+            framed[0] = CameraPosition(center = Position(lon, lat), zoom = zoom)
         }
         MaplibreMap(
             modifier = Modifier.fillMaxSize(),
@@ -666,11 +687,14 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
     var pathMap by remember { mutableStateOf(PathMap.EMPTY) }
     var lines by remember { mutableStateOf(NO_FEATURES) }
     var linesFrom by remember { mutableStateOf<Long?>(null) }
+    // A cancelled drawing only stops at the next stretch, so the one replacing it waits for that:
+    // otherwise several run side by side while someone keeps zooming, each with its own roads.
+    val drawing = remember { Mutex() }
     LaunchedEffect(segments, pathMap) {
         // Another day: take the old one's path away now rather than leave it up while this one is drawn.
         val from = segments.firstOrNull()?.start
         if (from != linesFrom) lines = NO_FEATURES
-        lines = withContext(Dispatchers.Default) { historyLines(segments, pathMap) }
+        lines = drawing.withLock { withContext(Dispatchers.Default) { historyLines(segments, pathMap) } }
         linesFrom = from
     }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }

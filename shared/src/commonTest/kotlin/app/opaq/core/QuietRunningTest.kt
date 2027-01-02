@@ -6,6 +6,7 @@ import app.opaq.core.model.MemberLocation
 import app.opaq.core.nostr.RelayReplies
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -84,6 +85,17 @@ class QuietRunningTest {
     }
 
     @Test
+    fun relayRefusalReasonsKeepOnlyTheStandardPrefix() {
+        assertEquals("blocked", RelayReplies.reason("blocked: pubkey 3bf0c63f is not allowed here"))
+        assertEquals("rate-limited", RelayReplies.reason("rate-limited: slow down"))
+        assertEquals("restricted", RelayReplies.reason("Restricted: members only"))
+        assertEquals("error, ban", RelayReplies.reason("error: banned for spam"))
+        assertEquals("web of trust or similar", RelayReplies.reason("Policy violated and pubkey is not in our web of trust."))
+        assertEquals("other reason", RelayReplies.reason("something about wss://x.example and 41.0,-87.0"))
+        assertEquals("no reason given", RelayReplies.reason(""))
+    }
+
+    @Test
     fun stillPhoneSleepsAfterTwoMinutesAndSaysSince() {
         val p = MotionPolicy()
         p.add(still(now))
@@ -108,6 +120,60 @@ class QuietRunningTest {
         assertEquals(false, p.shouldSleep(soon - 1, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
         assertEquals(true, p.shouldSleep(soon, MotionPolicy.RELAUNCH_SLEEP_AFTER_SECONDS))
         assertEquals(false, p.shouldSleep(soon), "the usual wait is still two minutes")
+    }
+
+    @Test
+    fun phoneWithoutAWorkingSessionSleepsAsSoonAsItStops() {
+        // iOS refused the background session (started while Opaq was off screen): it suspends Opaq 10 to
+        // 25 s after the phone stops, so the update saying it stopped has to be the resting one.
+        val p = MotionPolicy()
+        // Walking (a drive would be held through the stop for minutes, #155), last update sent while moving.
+        p.add(LocationSample(41.0, -87.0, 5f, 1.5f, null, now))
+        p.add(LocationSample(41.00005, -87.0, 5f, 1.5f, null, now + 5))
+        p.markPublished(now + 5)
+        assertEquals(false, p.shouldSleep(now + 6, after = 0, stillUpdateFirst = false), "moving")
+        p.add(still(now + 40))
+        p.add(still(now + 45))
+        assertEquals(Activity.STILL, p.snapshot(80, null, now + 45)?.activity)
+        assertEquals(false, p.shouldSleep(now + 45), "the usual rule waits for a still update and two minutes")
+        assertEquals(true, p.shouldSleep(now + 45, after = 0, stillUpdateFirst = false))
+        assertNotNull(p.snapshot(80, null, now + 45, resting = true)?.restingSince, "says since when")
+        // A motion hint still wants fresh fixes first.
+        p.motionHint(now + 46)
+        assertEquals(false, p.shouldSleep(now + 47, after = 0, stillUpdateFirst = false))
+    }
+
+    @Test
+    fun phoneWithoutAWorkingSessionSleepsSoonAfterADriveStops() {
+        // A drive is held through stops for minutes (#155), longer than iOS lets a phone without a
+        // working session run, so a standstill counts after a few seconds.
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.markPublished(now + 5)
+        p.add(still(now + 40))
+        p.add(still(now + 42))
+        assertEquals(Activity.DRIVING, p.snapshot(80, null, now + 42)?.activity, "held through the stop")
+        assertEquals(false, p.shouldSleep(now + 42, after = 0, stillUpdateFirst = false), "not yet")
+        assertEquals(false, p.shouldSleep(now + 600), "the usual rule waits for still")
+        val parked = now + 40 + MotionPolicy.STOPPED_DRIVE_SECONDS
+        assertEquals(true, p.shouldSleep(parked, after = 0, stillUpdateFirst = false))
+        p.endStoppedDrive(parked)
+        val last = p.snapshot(80, null, parked, resting = true)
+        assertEquals(Activity.STILL, last?.activity)
+        assertEquals(now + 40, last?.restingSince, "since it stopped")
+    }
+
+    @Test
+    fun crawlingDriveDoesntCountAsStopped() {
+        val p = MotionPolicy()
+        p.add(LocationSample(41.0, -87.0, 5f, 15f, null, now))
+        p.add(LocationSample(41.001, -87.0, 5f, 15f, null, now + 5))
+        p.add(LocationSample(41.0011, -87.0, 5f, 2f, null, now + 10))
+        p.add(LocationSample(41.0012, -87.0, 5f, 2f, null, now + 12))
+        assertEquals(false, p.shouldSleep(now + 60, after = 0, stillUpdateFirst = false))
+        p.endStoppedDrive(now + 60)
+        assertEquals(Activity.DRIVING, p.snapshot(80, null, now + 60)?.activity)
     }
 
     @Test

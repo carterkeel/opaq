@@ -1,5 +1,16 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import app.opaq.core.model.DEFAULT_RELAYS
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import app.opaq.core.model.canInvite
 import androidx.compose.material3.CircularProgressIndicator
 import app.opaq.core.protocol.ShortInvite
@@ -66,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,11 +164,11 @@ private fun ProfileHeader(info: AvatarInfo, title: String, subtitle: String?, on
  */
 @Composable
 private fun ProfileBackdrop(state: AppState, pubkey: String, loc: MemberLocation?, actions: Actions, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val today = remember { localDayStart(epochSeconds()) }
-    var points by remember(pubkey) { mutableStateOf<List<HistoryPoint>>(emptyList()) }
+    val today = rememberToday()
+    var points by remember(pubkey, today) { mutableStateOf<List<HistoryPoint>>(emptyList()) }
     val reload = rememberHistoryReload()
-    LaunchedEffect(pubkey, state.historyDays, loc?.time) {
-        if (state.historyDays > 0) points = reload.load(pubkey to state.historyDays) { actions.history(pubkey, today, localDayStart(today + 25 * 3600)) }
+    LaunchedEffect(pubkey, state.historyDays, loc?.time, today) {
+        if (state.historyDays > 0) points = reload.load(Triple(pubkey, state.historyDays, today)) { actions.history(pubkey, today, localDayStart(today + 25 * 3600)) }
     }
     val shown = remember(points, loc) { points.ifEmpty { listOfNotNull(loc?.let { HistoryPoint(it.time, it.lat, it.lon) }) } }
     val segments = remember(shown) { HistorySegments.build(shown) }
@@ -228,7 +240,7 @@ private fun ProfileScaffold(onBack: () -> Unit, content: @Composable ColumnScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit, onHistory: () -> Unit = {}) {
+fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit, onHistory: () -> Unit = {}, onEdit: () -> Unit = {}) {
     val circle = state.circles.firstOrNull { it.id == circleId }
     val member = circle?.members?.firstOrNull { it.pubkey == pubkey }
     if (circle == null || member == null) {
@@ -242,7 +254,7 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
     val contact = state.contacts[pubkey]
     val published = state.profiles[pubkey]?.name?.ifBlank { null } ?: member.name
     val loc = state.locations[circleId]?.get(pubkey)
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmAdmin by remember { mutableStateOf(false) }
     var directions by remember { mutableStateOf(false) }
@@ -302,7 +314,8 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
                 AppIcons.Key,
             )
         }
-        if (!isMe) SettingsRow("Rename", "Only changes the name on your phone", AppIcons.Edit, onClick = { renaming = true })
+        if (isMe) SettingsRow("Edit your profile", "Your name, photo and color", AppIcons.Edit, onClick = onEdit)
+        else SettingsRow("Rename", "Only changes the name on your phone", AppIcons.Edit, onClick = { renaming = true })
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         SectionHeader(if (isMe) "Your device code" else "Device code")
@@ -371,12 +384,19 @@ fun ProfileScreen(state: AppState, me: String, circleId: String, pubkey: String,
 @Composable
 fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () -> Unit) {
     val platform = LocalPlatform.current
-    var name by remember(state.myName) { mutableStateOf(state.myName) }
+    var name by rememberSaveable(state.myName) { mutableStateOf(state.myName) }
     var photoSheet by remember { mutableStateOf(false) }
+    // Photo and color are saved as they're picked; the name only when you say so.
+    val changed = name.trim() != state.myName && name.isNotBlank()
+    var confirmLeave by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val save = { if (changed) actions.setName(name.trim()); focus.clearFocus() }
+    val leave = { if (changed) confirmLeave = true else onBack() }
+    PlatformBackHandler(enabled = changed) { leave() }
     val info = avatarFor(state, me, me, name)
     val selectedColor = state.myColor ?: AvatarColors.defaultIndex(me)
 
-    ScreenScaffold("Your profile", onBack) {
+    ScreenScaffold("Your profile", leave) {
         ProfileHeader(info.copy(name = name.ifBlank { "?" }), name.ifBlank { "Add your name" }, "Only people in your circles can see this", onAvatarClick = { photoSheet = true }, editBadge = true)
 
         Column(Gutter, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -386,13 +406,13 @@ fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () 
                 label = { Text("Your name") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                trailingIcon = {
-                    AnimatedVisibility(name != state.myName && name.isNotBlank(), enter = scaleIn() + fadeIn(), exit = fadeOut()) {
-                        IconButton(onClick = { actions.setName(name) }) { Icon(AppIcons.Check, contentDescription = "Save name", tint = MaterialTheme.colorScheme.primary) }
-                    }
-                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth(),
             )
+            AnimatedVisibility(changed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                PrimaryButton("Save name", save)
+            }
         }
 
         SectionHeader("Photo")
@@ -418,6 +438,17 @@ fun EditProfileScreen(state: AppState, me: String, actions: Actions, onBack: () 
         }
     }
 
+    if (confirmLeave) {
+        ConfirmSheet(
+            title = "Discard changes?",
+            text = "Your new name, ${name.trim()}, isn't saved yet.",
+            confirm = "Discard",
+            destructive = true,
+            dismiss = "Keep editing",
+            onConfirm = { confirmLeave = false; onBack() },
+            onDismiss = { confirmLeave = false },
+        )
+    }
     if (photoSheet) {
         ModalBottomSheet(onDismissRequest = { photoSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             SettingsRow("Choose a photo", icon = AppIcons.Camera, onClick = {
@@ -451,10 +482,12 @@ fun AvatarColorGrid(name: String, me: String, selected: Int, photoSet: Boolean, 
                             .then(if (ring > 0.dp) Modifier.border(ring, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
                             .padding(if (isSelected) 5.dp else 0.dp)
                             .clip(CircleShape)
-                            .clickable { onPick(index) },
+                            .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onPick(index) })
+                            // The color and whether it's picked, rather than your initial twelve times.
+                            .semantics { contentDescription = AvatarColors.names[index] },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Avatar(AvatarInfo(me, name.ifBlank { "?" }, index, null, false), size = 44.dp, showVerified = false)
+                        Box(Modifier.clearAndSetSemantics {}) { Avatar(AvatarInfo(me, name.ifBlank { "?" }, index, null, false), size = 44.dp, showVerified = false) }
                     }
                 }
             }
@@ -473,7 +506,7 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
     val circle = state.circles.firstOrNull { it.id == circleId }
     var link by remember { mutableStateOf<String?>(null) }
     var longer by remember { mutableStateOf(false) }
-    var multiUse by remember { mutableStateOf(false) }
+    var multiUse by rememberSaveable { mutableStateOf(false) }
     val gate = LocalPinGate.current
     val hours = if (longer) 24 else 1
 
@@ -494,8 +527,8 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Info) { longer = it }
-                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.Person) { multiUse = it }
+                        SwitchRow("Valid for 24 hours", "Off: the invite expires in 1 hour", longer, AppIcons.Clock, inGutter = true) { longer = it }
+                        SwitchRow("Let more than one person use this link", "Up to ${Invite.MAX_USES} people. Off: it works once.", multiUse, AppIcons.People, inGutter = true) { multiUse = it }
                         PrimaryButton("Create invite", { gate.require { actions.createInvite(circle.id, hours, multiUse) { link = it } } })
                     } else {
                         val secret = remember(current) { InviteLinks.decode(current)?.s }
@@ -518,13 +551,14 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                             )
                         }
                         val works = if (max > 1) "Works for up to $max people" else "Works once"
-                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.")
+                        Caption("On their phone: Join a circle → Scan QR code. $works · expires in ${if (hours == 1) "1 hour" else "24 hours"}.", textAlign = TextAlign.Center)
                         Caption(
                             when {
                                 max > 1 -> "Used by $uses of $max people"
                                 uses > 0 || invite?.used == true -> "Used. Create a new invite for anyone else."
                                 else -> "Not used yet"
                             },
+                            textAlign = TextAlign.Center,
                         )
                         InfoCard {
                             Caption("Your device code")
@@ -557,10 +591,10 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
                                 onDismiss = { showLongerLink = false },
                             )
                         }
-                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.")
+                        Caption("Tip: send links in an end-to-end encrypted chat. The app that carries a link can read it.", textAlign = TextAlign.Center)
                         if (secret != null) {
                             TextButton(
-                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite cancelled") } },
+                                onClick = { actions.cancelInvite(secret) { link = null; platform.showMessage("Invite canceled") } },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Cancel this invite", color = MaterialTheme.colorScheme.error) }
                         }
@@ -582,7 +616,6 @@ fun AddScreen(state: AppState, me: String, circleId: String, actions: Actions, o
 /** Where you go to join a circle: scan an invite QR code or paste a link. */
 @Composable
 fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (String) -> Unit) {
-    var paste by remember { mutableStateOf("") }
     ScreenScaffold("Join a circle", onBack) {
         Column(Gutter, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(8.dp))
@@ -593,6 +626,17 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            EnterInvite(onScan, onJoinLink)
+        }
+    }
+}
+
+/** Scan a QR code, or paste a link (or the whole message it came in) and open it. */
+@Composable
+private fun EnterInvite(onScan: () -> Unit, onJoinLink: (String) -> Unit) {
+    // Not saved with the screen: an invite link holds the invite's secret.
+    var paste by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             PrimaryButton("Scan QR code", onScan)
             OutlinedTextField(
                 value = paste,
@@ -606,7 +650,6 @@ fun JoinOptionsScreen(onBack: () -> Unit, onScan: () -> Unit, onJoinLink: (Strin
             AnimatedVisibility(paste.isNotBlank(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 TonalButton("Open invite", { onJoinLink(paste) }, Modifier.fillMaxWidth())
             }
-        }
     }
 }
 
@@ -619,6 +662,8 @@ fun JoinScreen(
     onDone: () -> Unit,
     problem: InviteProblem? = null,
     short: ShortInvite? = null,
+    onScan: () -> Unit = {},
+    onJoinLink: (String) -> Unit = {},
 ) {
     // A short link (#195) names no invite yet: find it on the relays first.
     var attempt by remember { mutableStateOf(0) }
@@ -638,14 +683,16 @@ fun JoinScreen(
         val now = epochSeconds()
         when {
             short != null && invite == null -> ShortLinkStatus(lookup, onRetry = { attempt++ })
-            invite == null -> Text(
+            invite == null -> Column(Gutter, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+              Text(
                 when (problem) {
                     InviteProblem.MISSING -> "This invite link is incomplete. The invite is the long part after the #, and it's missing here: some apps cut links off there. Ask for the link again and paste their whole message here, or scan their QR code."
                     InviteProblem.DAMAGED -> "This invite link is incomplete or was changed after it was made. Ask for the link again and paste their whole message here, or scan their QR code."
                     else -> "That isn't an Opaq invite. Ask for a new link or QR code."
                 },
-                modifier = Gutter,
-            )
+              )
+              EnterInvite(onScan, onJoinLink)
+            }
             invite.e < now -> Text("This invite has expired. Ask ${invite.n.ifBlank { "them" }} for a new one.", modifier = Gutter)
             invite.k == actions.me -> Text("This is your own invite. Show it to the person you want to add.", modifier = Gutter)
             state.circles.any { it.id == invite.c } -> Text("You're already in ${invite.cn}.", modifier = Gutter)
@@ -680,7 +727,7 @@ fun JoinScreen(
                             Caption("This invite also uses these relays while you join:")
                             newRelays.forEach { Mono(it.removePrefix("wss://"), size = 14, color = MaterialTheme.colorScheme.onSurface) }
                         }
-                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay) { keepRelays = it }
+                        SwitchRow("Keep using these relays", "Off: they're dropped once you've joined", keepRelays, AppIcons.Relay, inGutter = true) { keepRelays = it }
                     }
                     OutlinedTextField(
                         value = name,
@@ -714,7 +761,7 @@ private fun ShortLinkStatus(lookup: InviteLookup?, onRetry: () -> Unit) {
                 CircularProgressIndicator()
                 Text("Finding the invite…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            is InviteLookup.Cancelled -> Text("This invite was cancelled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
+            is InviteLookup.Cancelled -> Text("This invite was canceled. Ask ${lookup.invite.n.ifBlank { "them" }} for a new one.", Modifier.fillMaxWidth())
             InviteLookup.Offline, InviteLookup.NotFound -> {
                 Text(
                     if (lookup == InviteLookup.Offline) {
@@ -817,16 +864,21 @@ fun SettingsSectionScreen(
     onSecurityLog: () -> Unit,
     onCircle: (String) -> Unit,
 ) {
-    var newRelay by remember { mutableStateOf("") }
+    var newRelay by rememberSaveable { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     var showHistoryDays by remember { mutableStateOf(false) }
+    // A shorter history length waiting for a yes: its days, and how many days it would delete.
+    var confirmHistory by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val scope = rememberCoroutineScope()
     var showTheme by remember { mutableStateOf(false) }
     var showMapMode by remember { mutableStateOf(false) }
     var showAppIcon by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
-    var showRelays by remember { mutableStateOf(false) }
+    var showRelays by rememberSaveable { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmRemovePin by remember { mutableStateOf(false) }
+    var confirmRelays by remember { mutableStateOf(false) }
     val gate = LocalPinGate.current
     val platform = LocalPlatform.current
     var appIcon by remember { mutableStateOf(platform.appIcon) }
@@ -834,11 +886,11 @@ fun SettingsSectionScreen(
     ScreenScaffold(section.title, onBack) {
         when (section) {
             SettingsSection.Sharing -> {
-                SwitchRow("Share my location", "With everyone in your circles", state.sharing, AppIcons.LocationPin) { actions.setSharing(it) }
+                SwitchRow("Share my location", if (state.sharing) "With everyone in your circles" else "Off. Nobody sees where you are", state.sharing, AppIcons.LocationPin) { actions.setSharing(it) }
                 SwitchRow("Share battery level", "Shown next to your status", state.shareBattery, AppIcons.Battery) { actions.setShareBattery(it) }
                 sharingSettings.forEach { item ->
                     if (item.checked != null) {
-                        SwitchRow(item.title, item.detail, item.checked, item.icon, item.onCheckedChange)
+                        SwitchRow(item.title, item.detail, item.checked, item.icon, onChange = item.onCheckedChange)
                     } else {
                         SettingsRow(item.title, item.detail, item.icon, onClick = if (item.action != null) item.onAction else null) {
                             if (item.action != null) TextButton(onClick = item.onAction) { Text(item.action) }
@@ -852,12 +904,6 @@ fun SettingsSectionScreen(
                         state.sleepWhileStill,
                         AppIcons.Battery,
                     ) { actions.setSleepWhileStill(it) }
-                }
-                AnimatedVisibility(state.sharing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    Column {
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        SettingsRow("Stop sharing with everyone", icon = AppIcons.Leave, titleColor = MaterialTheme.colorScheme.error, onClick = { actions.setSharing(false) })
-                    }
                 }
             }
 
@@ -896,7 +942,7 @@ fun SettingsSectionScreen(
             SettingsSection.Privacy -> {
                 SettingsRow(
                     "Location history",
-                    "${Format.historyDays(state.historyDays)} · kept only on this phone",
+                    if (state.historyDays == 0) "Off" else "${Format.historyDays(state.historyDays)} · kept only on this phone",
                     AppIcons.History,
                     onClick = { showHistoryDays = true },
                 )
@@ -910,7 +956,7 @@ fun SettingsSectionScreen(
                     SettingsRow("Set a PIN", "Asked before backups, invites and other sensitive changes. Never to open the app.", AppIcons.Lock, onClick = { platform.confirmOwnerThen { settingPin = true } })
                 } else {
                     SettingsRow("Change PIN", "Asked before backups, invites and other sensitive changes", AppIcons.Lock, onClick = { gate.require { settingPin = true } })
-                    SettingsRow("Remove PIN", null, AppIcons.Close, onClick = { gate.require { platform.forgetBiometrics(); actions.removePin() } })
+                    SettingsRow("Remove PIN", null, AppIcons.Close, onClick = { confirmRemovePin = true })
                     BiometricSwitch(state, actions)
                 }
                 SettingsRow("Security log", "Backups made, PIN changes and resets on this phone", AppIcons.Log, onClick = onSecurityLog)
@@ -960,18 +1006,30 @@ fun SettingsSectionScreen(
                                 }
                             }
                         }
+                        val addable = RelayUrls.isAllowed(newRelay)
+                        val known = RelayUrls.clean(newRelay) in state.relays
                         Row(Modifier.padding(start = 72.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = newRelay,
                                 onValueChange = { newRelay = it.trim() },
-                                label = { Text("wss://relay.example") },
+                                label = { Text("Relay address") },
+                                placeholder = { Text("wss://relay.example") },
+                                // Why + is grey, once there's something typed.
+                                supportingText = when {
+                                    newRelay.isEmpty() || (addable && !known) -> null
+                                    known -> ({ Text("That relay is already on the list.") })
+                                    else -> ({ Text("Use an address that starts with wss://") })
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = { val add = newRelay; gate.require { actions.setRelays(state.relays + add); newRelay = "" } }, enabled = RelayUrls.isAllowed(newRelay)) {
+                            IconButton(onClick = { val add = newRelay; gate.require { actions.setRelays(state.relays + add); newRelay = "" } }, enabled = addable && !known) {
                                 Icon(AppIcons.Add, contentDescription = "Add relay")
                             }
+                        }
+                        if (state.relays.toSet() != DEFAULT_RELAYS.toSet()) {
+                            TextButton(onClick = { confirmRelays = true }, modifier = Modifier.padding(start = 60.dp)) { Text("Use Opaq's default relays") }
                         }
                     }
                 }
@@ -992,7 +1050,9 @@ fun SettingsSectionScreen(
         val c = state.circles.firstOrNull { it.id == id }
         ConfirmSheet(
             title = "Leave ${c?.name ?: "circle"}?",
-            text = "You'll stop sharing with ${c?.name ?: "this circle"} and stop seeing it. The admin is told, and the circle gets a new key.",
+            // On your own there's nobody to tell, and the circle goes with you.
+            text = if ((c?.members?.size ?: 0) <= 1) "You're the only one in it, so the circle is deleted. This can't be undone."
+            else "You'll stop sharing with ${c?.name ?: "this circle"} and stop seeing it. The admin is told, and the circle gets a new key.",
             confirm = "Leave",
             destructive = true,
             onConfirm = { actions.leaveCircle(id); confirmLeave = null },
@@ -1008,6 +1068,25 @@ fun SettingsSectionScreen(
             destructive = true,
             onConfirm = { confirmDelete = null; gate.require { actions.deleteCircle(id) } },
             onDismiss = { confirmDelete = null },
+        )
+    }
+    if (confirmRemovePin) {
+        ConfirmSheet(
+            title = "Remove your PIN?",
+            text = "Anyone holding this phone unlocked could then invite people, approve them and change security settings. Backups need a PIN, so you'd have to set one again to make one.",
+            confirm = "Remove PIN",
+            destructive = true,
+            onConfirm = { confirmRemovePin = false; gate.require { platform.forgetBiometrics(); actions.removePin() } },
+            onDismiss = { confirmRemovePin = false },
+        )
+    }
+    if (confirmRelays) {
+        ConfirmSheet(
+            title = "Use the default relays?",
+            text = "Your list is replaced with ${DEFAULT_RELAYS.joinToString(", ") { it.removePrefix("wss://") }}. People in your circles need at least one relay in common with you.",
+            confirm = "Use default relays",
+            onConfirm = { confirmRelays = false; gate.require { actions.setRelays(DEFAULT_RELAYS) } },
+            onDismiss = { confirmRelays = false },
         )
     }
     if (settingPin) SetPinSheet(actions, if (state.pin == null) "Set a PIN" else "Change PIN") { settingPin = false }
@@ -1027,8 +1106,24 @@ fun SettingsSectionScreen(
     if (showHistoryDays) {
         HistoryDaysSheet(state.historyDays, onPick = { days ->
             showHistoryDays = false
-            if (days > state.historyDays) gate.require { actions.setHistoryDays(days) } else actions.setHistoryDays(days)
+            if (days > state.historyDays) gate.require { actions.setHistoryDays(days) }
+            else scope.launch {
+                // Only asks when it would really delete something.
+                val lost = actions.historyDaysLost(days)
+                if (lost > 0) confirmHistory = days to lost else actions.setHistoryDays(days)
+            }
         }, onDismiss = { showHistoryDays = false })
+    }
+    confirmHistory?.let { (days, lost) ->
+        val lostDays = if (lost == 1) "1 day" else "$lost days"
+        ConfirmSheet(
+            title = if (days == 0) "Turn off location history?" else "Delete older history?",
+            text = (if (days == 0) "The $lostDays of history on this phone will be deleted now" else "$lostDays of history older than ${Format.historyDays(days)} will be deleted from this phone now") + ", for everyone in your circles. This can't be undone.",
+            confirm = if (days == 0) "Turn off and delete" else "Delete",
+            destructive = true,
+            onConfirm = { confirmHistory = null; actions.setHistoryDays(days) },
+            onDismiss = { confirmHistory = null },
+        )
     }
     if (confirmReset) {
         ConfirmSheet(
@@ -1281,7 +1376,7 @@ const val REPORT_URL = "https://opaq.me/report"
 internal fun DirectionsSheet(name: String, loc: MemberLocation, onDismiss: () -> Unit) {
     val platform = LocalPlatform.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text("Directions to $name", style = MaterialTheme.typography.titleMedium, modifier = Gutter)
+        Text("Directions to $name", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
         Caption(
             "Directions go to where they were at their last update. The map app you pick will see the destination.",
             Gutter.padding(top = 4.dp, bottom = 8.dp),

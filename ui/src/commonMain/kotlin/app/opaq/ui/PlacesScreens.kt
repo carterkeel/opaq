@@ -1,5 +1,9 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -85,6 +89,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -124,6 +129,8 @@ fun PlacesScreen(state: AppState, onBack: () -> Unit, onOpen: (placeId: String?)
         }
         if (state.places.size < PlaceAlerts.MAX_PLACES) {
             SettingsRow("Add a place", icon = AppIcons.Add, titleColor = MaterialTheme.colorScheme.primary, onClick = { onOpen(null) })
+        } else {
+            Caption("You have ${PlaceAlerts.MAX_PLACES} places, the most Opaq can watch. Delete one to add another.", Gutter.padding(top = 8.dp))
         }
     }
     if (info) {
@@ -179,25 +186,30 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ?: state.locations.values.flatMap { it.values }.firstOrNull()?.let { it.lat to it.lon }
             ?: (0.0 to 0.0)
     }
-    var at by remember { mutableStateOf(start) }
+    var at by rememberSaveable { mutableStateOf(start) }
+    // Nobody's location is known yet: the map shows the world, and there's no place until it's tapped.
+    var placed by rememberSaveable { mutableStateOf(start != (0.0 to 0.0)) }
     // The person the place was last put on, and the name that filled in for them (replaced if you
     // pick someone else, kept once you've typed your own).
-    var picked by remember { mutableStateOf<String?>(null) }
-    var autoName by remember { mutableStateOf<String?>(null) }
-    var jump by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var radius by remember { mutableDoubleStateOf(existing?.radius ?: PlaceAlerts.DEFAULT_RADIUS) }
-    var circleId by remember { mutableStateOf(existing?.circleId) }
-    var onArrive by remember { mutableStateOf(existing?.onArrive ?: true) }
-    var onLeave by remember { mutableStateOf(existing?.onLeave ?: false) }
-    var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    var autoName by rememberSaveable { mutableStateOf<String?>(null) }
+    var jump by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+    var radius by rememberSaveable { mutableDoubleStateOf(existing?.radius ?: PlaceAlerts.DEFAULT_RADIUS) }
+    var circleId by rememberSaveable { mutableStateOf(existing?.circleId) }
+    var onArrive by rememberSaveable { mutableStateOf(existing?.onArrive ?: true) }
+    var onLeave by rememberSaveable { mutableStateOf(existing?.onLeave ?: false) }
+    var enabled by rememberSaveable { mutableStateOf(existing?.enabled ?: true) }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current
     // What the screen opened with, so leaving with changes can ask first.
-    val initial = remember { Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled) }
+    val initialAt = rememberSaveable { start }
+    val initial = remember {
+        existing ?: Place("", "", initialAt.first, initialAt.second, PlaceAlerts.DEFAULT_RADIUS, null, onArrive = true, onLeave = false, enabled = true)
+    }
     val current = Place(existing?.id.orEmpty(), name, at.first, at.second, radius, circleId, onArrive, onLeave, enabled)
     val changed = current != initial
     val leave: () -> Unit = { if (changed && !saving) { confirmLeave = true } else { onBack() } }
@@ -211,6 +223,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             return
         }
         at = loc.lat to loc.lon
+        placed = true
         picked = s.info.pubkey
         jump++
         // Name it after them, unless you've typed a name of your own.
@@ -224,7 +237,9 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     // The Location step's map can grow to full screen, like the history map.
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var mapSlot by remember { mutableStateOf<Rect?>(null) }
-    var fullMap by remember { mutableStateOf(false) }
+    // The square's whole width. [mapSlot] is only the part on screen, which is nothing as the step slides in.
+    var mapWidth by remember { mutableIntStateOf(0) }
+    var fullMap by rememberSaveable { mutableStateOf(false) }
     val canStartAny = starts.any { !it.approximate }
     val grow by animateFloatAsState(
         if (fullMap && mapSlot != null) 1f else 0f,
@@ -236,11 +251,12 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
     val steps = remember(state.circles.size) {
         PlaceStep.entries.filter { it != PlaceStep.CIRCLE || state.circles.size > 1 }
     }
-    var stepIndex by remember { mutableIntStateOf(0) }
+    var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val step = steps[stepIndex.coerceIn(0, steps.lastIndex)]
     val last = stepIndex >= steps.lastIndex
     val stepDone = when (step) {
         PlaceStep.NAME -> name.isNotBlank()
+        PlaceStep.LOCATION -> placed
         PlaceStep.ALERTS -> onArrive || onLeave
         else -> true
     }
@@ -308,12 +324,15 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                     Box(
                         Modifier.weight(1f, fill = false).then(Gutter).fillMaxWidth().aspectRatio(1f)
                             .clip(RoundedCornerShape(MAP_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .onGloballyPositioned { here -> root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) } },
+                            .onGloballyPositioned { here ->
+                                mapWidth = here.size.width
+                                root?.let { if (it.isAttached && here.isAttached) mapSlot = it.localBoundingBoxOf(here) }
+                            },
                     )
                     DisposableEffect(Unit) { onDispose { mapSlot = null } }
                     Spacer(Modifier.height(8.dp))
-                    CenteredHeading("Radius · ${Format.radius(radius)}")
-                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                    CenteredHeading(if (placed) "Radius · ${Format.radius(radius)}" else "Tap the map to set the place")
+                    if (placed) RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
                 }
                 PlaceStep.CIRCLE -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                     StepTitle("Who should it watch?")
@@ -360,7 +379,7 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
         // the history map). It follows its square as the steps slide.
         val from = mapSlot
         val whole = root
-        if (from != null && whole != null) {
+        if (from != null && whole != null && mapWidth > 0) {
             // Full screen means the whole window, under the status bar and home indicator too. The
             // screen's root sits inside them, so the map is placed by where the window's corners are.
             val density = LocalDensity.current
@@ -383,10 +402,13 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
             ) {
                 PlacePickerMap(
                     at.first, at.second, radius, LocalMapDark.current,
-                    onPick = { lat, lon -> at = lat to lon; picked = null },
+                    frame = with(density) { mapWidth.toDp() },
+                    onPick = { lat, lon -> at = lat to lon; picked = null; placed = true },
+                    placed = placed,
                     modifier = Modifier.fillMaxSize(),
                     jump = jump,
                 )
+                if (grow > 0.01f) StatusBarFade(with(density) { barTop.toDp() }, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = grow })
                 if (canStart && grow < 0.99f) {
                     MoveToSomeone(Modifier.align(Alignment.BottomStart).padding(MAP_PILL_INSET).graphicsLayer { alpha = 1f - grow }) { showAll = true }
                 }
@@ -419,8 +441,8 @@ fun PlaceScreen(state: AppState, me: String, placeId: String?, actions: Actions,
                             MoveToSomeone(Modifier.padding(top = 8.dp)) { showAll = true }
                         }
                     }
-                    CenteredHeading("Radius · ${Format.radius(radius)}")
-                    RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
+                    CenteredHeading(if (placed) "Radius · ${Format.radius(radius)}" else "Tap the map to set the place")
+                    if (placed) RadiusSlider(sliderOf(radius)) { radius = radiusOf(it) }
                 }
             }
         }
@@ -589,9 +611,10 @@ private fun StepBar(steps: List<PlaceStep>, current: Int, onJump: ((Int) -> Unit
                     label = "step bar",
                 )
                 Box(
+                    // Tall enough to tap easily when it opens a step; only a thin bar is drawn.
                     Modifier.weight(1f)
-                        .then(if (onJump != null) Modifier.clip(CircleShape).clickable(role = Role.Tab, onClickLabel = s.label) { onJump(i) } else Modifier)
-                        .padding(vertical = 8.dp),
+                        .then(if (onJump != null) Modifier.height(48.dp).selectable(i == current, role = Role.Tab) { onJump(i) }.semantics { contentDescription = s.label } else Modifier.padding(vertical = 8.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(fill))
                 }
@@ -620,6 +643,17 @@ private enum class AlertWhen(val label: String) { ARRIVES("Arrives"), LEAVES("Le
  */
 @Composable
 private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPick: (AlertWhen) -> Unit) {
+    // With very large text the words don't fit side by side, so they're a list instead.
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    var fits by remember { mutableStateOf(true) }
+    val widest = remember(options, style, density) { options.maxOf { measurer.measure(it.label, style, maxLines = 1).size.width } }
+    Box(Gutter.fillMaxWidth().onSizeChanged { fits = it.width / options.size >= widest + with(density) { 16.dp.roundToPx() } })
+    if (!fits) {
+        Column { options.forEach { option -> ChoiceRow(option.label, selected = option == selected, onClick = { onPick(option) }) } }
+        return
+    }
     // No inner padding: the picked segment reaches the row's own edges, which are the same 24 dp
     // gutter as the text above, so the first choice lines up on the left and the last on the right.
     BoxWithConstraints(
@@ -646,9 +680,9 @@ private fun AlertWhenPicker(selected: AlertWhen, options: List<AlertWhen>, onPic
     }
 }
 
-/** A round button over the place map, in the app's surface colour like the history map's. */
+/** A round button over the place or history map, in the app's surface colour. */
 @Composable
-private fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,

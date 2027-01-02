@@ -111,12 +111,31 @@ class HistoryTest {
         (0..9).forEach { d -> h.record(key, ben, at(t0 + d * 86_400L, 41.0 + d, Activity.STILL)) }
         h.record(key, cal, at(t0, 42.0, Activity.STILL))
         val now = t0 + 9 * 86_400L
+        // What the app asks about before deleting: different days, not files.
+        assertEquals(3, h.daysBefore(now, 7))
+        assertEquals(0, h.daysBefore(now, 30))
+        assertEquals(10, h.daysBefore(now, 0))
         h.prune(now, keepDays = 7, keepPubkeys = setOf(ben))
+        assertEquals(0, h.daysBefore(now, 7))
         val left = h.read(key, ben, t0 - 86_400, now + 1).map { LocationHistory.day(it.t) }
         assertEquals((LocationHistory.day(now) - 6..LocationHistory.day(now)).toList(), left)
         assertTrue(h.read(key, cal, t0 - 10, t0 + 10).isEmpty(), "Cal left every circle: their history goes")
         h.prune(now, keepDays = 0, keepPubkeys = setOf(ben))
         assertTrue(files.files.isEmpty())
+    }
+
+    @Test
+    fun turningHistoryOffAndOnRecordsSomeoneStillStraightAway() = runTest {
+        val h = LocationHistory(MemoryHistoryFiles())
+        h.record(key, ben, at(t0, 41.0, Activity.STILL))
+        // An ordinary prune keeps thinning against the last point, which is still stored.
+        h.prune(t0 + 30, keepDays = 7, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 60, 41.0, Activity.STILL))
+        assertEquals(listOf(t0), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
+        // Turned off, then on again a minute later: the next update is the first one kept.
+        h.prune(t0 + 90, keepDays = 0, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 120, 41.0, Activity.STILL))
+        assertEquals(listOf(t0 + 120), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
     }
 
     @Test

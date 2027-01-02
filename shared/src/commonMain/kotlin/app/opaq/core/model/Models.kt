@@ -7,7 +7,6 @@ val DEFAULT_RELAYS = listOf(
     "wss://relay.primal.net",
     "wss://relay.snort.social",
     "wss://relay.coinos.io",
-    "wss://relay.nos.social",
 )
 
 /** One change to [DEFAULT_RELAYS] after release. */
@@ -35,6 +34,9 @@ val RELAY_DEFAULTS_CHANGES = listOf(
     // relay.angor.io dropped the connection about 10 times an hour on an iPhone (177 times in 18 hours, often
     // -1011 bad responses, against 32 to 63 for the others), and each reconnect costs battery.
     RelayDefaultsChange(add = listOf("wss://relay.nos.social"), remove = listOf("wss://relay.angor.io")),
+    // relay.nos.social connected and served subscriptions but refused every update with a lasting refusal
+    // (an iPhone log, Dec 9 to 14: 40 times, held off 30 min each), so it carried nothing Opaq sent.
+    RelayDefaultsChange(remove = listOf("wss://relay.nos.social")),
 )
 
 /** [this] with any changes to the default relays made since it was saved. */
@@ -369,7 +371,7 @@ data class JoinRefusal(
         get() = when (reason) {
             "used" -> "This invite was already used. Ask for a new one."
             "expired" -> "This invite has expired."
-            "cancelled" -> "This invite was cancelled. Ask for a new one."
+            "cancelled" -> "This invite was canceled. Ask for a new one."
             "denied" -> "${inviterName.ifBlank { "The inviter" }} didn't let you in."
             else -> "${inviterName.ifBlank { "The inviter" }} couldn't let you in."
         }
@@ -500,3 +502,51 @@ val AppState.mapModeOrDefault: String
         MAP_LIGHT, MAP_DARK -> chosen
         else -> MAP_AUTO
     }
+
+/**
+ * The circles this phone's location goes to: confirmed ("Start sharing") and not paused, and none at
+ * all while sharing with everyone is paused.
+ */
+fun AppState.sharingCircles(): List<Circle> = if (sharing) circles.filter { it.confirmed && !it.paused } else emptyList()
+
+/** How many other people see this phone's location, each counted once. [me] is this phone's public key. */
+fun AppState.sharingWithCount(me: String): Int =
+    sharingCircles().flatMap { c -> c.members.map { it.pubkey } }.toSet().count { it != me }
+
+/** What the sharing button on the map says, and what a tap on it does. Only [ON] is blue. */
+enum class SharingButton {
+    /** Sharing. A tap pauses everything. */
+    ON,
+
+    /** Everything is paused. A tap starts it again. */
+    PAUSED,
+
+    /** Every circle was paused one by one. A tap resumes them all. */
+    CIRCLES_PAUSED,
+
+    /** The circle on the map is paused, others aren't. A tap resumes it. */
+    THIS_CIRCLE_PAUSED,
+
+    /** The circle on the map was just joined and nothing is shared with it until "Start sharing". */
+    NOT_STARTED,
+
+    /** Sharing is on, but Opaq may not use location. A tap asks for it. */
+    NO_LOCATION,
+
+    /** Sharing is on, but the phone is stopping it (Android: the sharing notification is off). A tap fixes that. */
+    BLOCKED,
+}
+
+/** The sharing button while [shown] is on the map (null for Everyone). */
+fun AppState.sharingButton(shown: Circle?, hasLocation: Boolean, blocked: Boolean): SharingButton {
+    val started = circles.filter { it.confirmed }
+    return when {
+        !sharing -> SharingButton.PAUSED
+        started.isNotEmpty() && started.all { it.paused } -> SharingButton.CIRCLES_PAUSED
+        !hasLocation -> SharingButton.NO_LOCATION
+        blocked -> SharingButton.BLOCKED
+        shown != null && !shown.confirmed -> SharingButton.NOT_STARTED
+        shown != null && shown.paused -> SharingButton.THIS_CIRCLE_PAUSED
+        else -> SharingButton.ON
+    }
+}

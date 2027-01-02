@@ -1,5 +1,8 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.stateDescription
+import app.opaq.core.model.sharingButton
+import app.opaq.core.model.SharingButton
 import app.opaq.core.model.canInvite
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
@@ -74,6 +77,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalFocusManager
@@ -132,6 +136,7 @@ import app.opaq.core.model.Precision
 import app.opaq.core.model.Circle
 import app.opaq.core.model.JoinRequest
 import app.opaq.core.model.MemberLocation
+import app.opaq.core.model.PendingJoin
 import app.opaq.core.protocol.DeviceCode
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -169,6 +174,8 @@ fun HomeScreen(
     onRequestLocation: () -> Unit,
     sharingBlocked: String? = null,
     onFixSharing: () -> Unit = {},
+    /** No relay can be reached, so nothing is sent or received. */
+    offline: Boolean = false,
 ) {
     val gate = LocalPinGate.current
     val haptics = rememberHaptics()
@@ -180,7 +187,7 @@ fun HomeScreen(
         ?: state.circles.firstOrNull()
     val isEveryone = circle?.id == EVERYONE
 
-    var showCreate by remember { mutableStateOf(false) }
+    var showCreate by rememberSaveable { mutableStateOf(false) }
     var showCircles by remember { mutableStateOf(false) }
     // How far the circle menu is open, 0 (just the button) to 1 (the whole list). The button hides
     // while the menu is out, and the buttons to its right slide off the screen ahead of it and back
@@ -219,10 +226,22 @@ fun HomeScreen(
     var menuHeightPx by remember { mutableIntStateOf(0) }
     var mapOrigin by remember { mutableStateOf(Offset.Zero) }
     var reviewing by remember { mutableStateOf<JoinRequest?>(null) }
+    // A join we're waiting on, while asking whether to stop waiting.
+    var stopWaiting by remember { mutableStateOf<PendingJoin?>(null) }
+    stopWaiting?.let { p ->
+        ConfirmSheet(
+            title = "Stop waiting to join ${p.circleName}?",
+            text = "If ${p.inviterName.ifBlank { "the inviter" }} lets you in after this, you won't join. To ask again, open the invite again while it still works.",
+            confirm = "Stop waiting",
+            dismiss = "Keep waiting",
+            onConfirm = { stopWaiting = null; actions.cancelJoin(p.circleId) },
+            onDismiss = { stopWaiting = null },
+        )
+    }
     val platform = LocalPlatform.current
 
     if (circle == null) {
-        NoCircles(state, onCreate = { showCreate = true }, onJoin = onJoin, onSettings = onSettings, onDismissRefusal = { actions.dismissJoinRefusal(it) })
+        NoCircles(state, onCreate = { showCreate = true }, onJoin = onJoin, onSettings = onSettings, onStopWaiting = { stopWaiting = it }, onDismissRefusal = { actions.dismissJoinRefusal(it) })
     } else {
         val now = rememberNow()
         var focus by remember { mutableStateOf<MapFocus?>(null) }
@@ -411,18 +430,7 @@ fun HomeScreen(
             )
 
             // A soft fade behind the status bar keeps the clock, signal and battery readable over the map.
-            // The icons follow the app theme, so a dark theme over the light map (white icons on pale
-            // streets) needs a stronger fade than when the theme and the map match.
-            val scrim = MaterialTheme.colorScheme.background
-            val clash = statusBarClash()
-            val top = 0.72f + 0.2f * clash
-            val mid = 0.35f + 0.25f * clash
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(with(density) { insetTop.toDp() } + 28.dp + 8.dp * clash)
-                    .background(Brush.verticalGradient(listOf(scrim.copy(alpha = top), scrim.copy(alpha = mid), scrim.copy(alpha = 0f)))),
-            )
+            StatusBarFade(with(density) { insetTop.toDp() })
 
             // The open menu spans the screen with the same gutter either side (the circle button's left
             // gap), so it sits evenly; on a wide screen it stops at a comfortable width.
@@ -467,10 +475,9 @@ fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                // Every circle paused one by one shares nothing either, so the button says so, and a
-                // tap resumes those circles rather than pausing everything.
-                val sharingCircles = state.circles.filter { it.confirmed }
-                val allCirclesPaused = sharingCircles.isNotEmpty() && sharingCircles.all { it.paused }
+                // Blue only while the circle on the map really gets your location; otherwise a tap does
+                // what's missing, rather than pausing everything.
+                val sharingNow = state.sharingButton(if (isEveryone) null else circle, hasLocationPermission, sharingBlocked != null)
                 // Sliding off ahead of the circle menu, and back once it has gone.
                 Box(
                     Modifier
@@ -478,19 +485,48 @@ fun HomeScreen(
                         .graphicsLayer { translationX = slideAway(slideLevel(), circleGrow.value, toggleBounds, circleButton, menuW, barBounds, slideGap, rtl) }
                         .then(if (buttonsAway) Modifier.untouchable() else Modifier),
                 ) {
-                SharingToggle(state.sharing && !allCirclesPaused) {
-                    if (state.sharing && allCirclesPaused) {
-                        haptics.toggle(true)
-                        sharingCircles.forEach { actions.setCirclePaused(it.id, false) }
-                        platform.showMessage("Sharing your location")
-                        if (!hasLocationPermission) onRequestLocation()
-                        return@SharingToggle
+                SharingToggle(
+                    sharingNow,
+                    action = when (sharingNow) {
+                        SharingButton.ON -> "Pause sharing"
+                        SharingButton.PAUSED, SharingButton.CIRCLES_PAUSED -> "Start sharing"
+                        SharingButton.THIS_CIRCLE_PAUSED -> "Share with ${circle.name}"
+                        SharingButton.NOT_STARTED -> "How to share with ${circle.name}"
+                        SharingButton.NO_LOCATION -> "Allow location access"
+                        SharingButton.BLOCKED -> "Turn on Opaq's notification"
+                    },
+                ) {
+                    // Turned on, but still missing something: ask for that, instead of saying it's sharing.
+                    fun started(message: String) = when {
+                        !hasLocationPermission -> onRequestLocation()
+                        sharingBlocked != null -> onFixSharing()
+                        else -> platform.showMessage(message)
                     }
-                    val on = !state.sharing
-                    haptics.toggle(on)
-                    actions.setSharing(on)
-                    platform.showMessage(if (on) "Sharing your location" else "Sharing paused")
-                    if (on && !hasLocationPermission) onRequestLocation()
+                    when (sharingNow) {
+                        SharingButton.ON -> {
+                            haptics.toggle(false)
+                            actions.setSharing(false)
+                            platform.showMessage("Sharing paused")
+                        }
+                        SharingButton.PAUSED -> {
+                            haptics.toggle(true)
+                            actions.setSharing(true)
+                            started("Sharing your location")
+                        }
+                        SharingButton.CIRCLES_PAUSED -> {
+                            haptics.toggle(true)
+                            state.circles.filter { it.confirmed && it.paused }.forEach { actions.setCirclePaused(it.id, false) }
+                            started("Sharing your location")
+                        }
+                        SharingButton.THIS_CIRCLE_PAUSED -> {
+                            haptics.toggle(true)
+                            actions.setCirclePaused(circle.id, false)
+                            platform.showMessage("Sharing with ${circle.name}")
+                        }
+                        SharingButton.NOT_STARTED -> platform.showMessage("To share with ${circle.name}, tap Start sharing below")
+                        SharingButton.NO_LOCATION -> onRequestLocation()
+                        SharingButton.BLOCKED -> onFixSharing()
+                    }
                 }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -514,11 +550,14 @@ fun HomeScreen(
                     shareStatus = if (isEveryone) ShareStatus.OK else actions.shareStatus(circle),
                     sharingBlocked = sharingBlocked,
                     onFixSharing = onFixSharing,
+                    noConnection = offline,
                     onStartSharing = { gate.require { haptics.confirm(); actions.confirmCircle(circle.id) } },
                     onResumeCircle = { haptics.confirm(); actions.setCirclePaused(circle.id, false) },
                     hasLocationPermission = hasLocationPermission,
                     onRequestLocation = onRequestLocation,
                     onReview = { reviewing = it },
+                    onOpenCircle = onSelectCircle,
+                    onStopWaiting = { stopWaiting = it },
                     onDismissRefusal = { actions.dismissJoinRefusal(it) },
                     // Picking someone found by searching puts the keyboard away so the map shows.
                     onPerson = { focusManager.clearFocus(); onPerson(it) },
@@ -636,14 +675,18 @@ fun HomeScreen(
                 }
             }
             val floatAlpha = ((sheetY - topGap) / (defaultY - topGap) * 1.6f - 0.3f).coerceIn(0f, 1f)
+            // Just above the sheet however tall it is: with large text it can take two lines.
+            var creditHeight by remember { mutableIntStateOf(0) }
             Text(
                 MAP_ATTRIBUTION,
                 fontSize = 10.sp,
+                lineHeight = 12.sp,
                 textAlign = TextAlign.Center,
                 color = mapCreditColor(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - with(density) { 18.dp.toPx() }).roundToInt()) }
+                    .offset { IntOffset(((insetLeft - insetRight) / 2).roundToInt(), (shownSheetY() - creditHeight - with(density) { 4.dp.toPx() }).roundToInt()) }
+                    .onSizeChanged { creditHeight = it.height }
                     .padding(horizontal = 16.dp)
                     .alpha(floatAlpha),
             )
@@ -758,7 +801,7 @@ fun HomeScreen(
         var matches by remember(req.id) { mutableStateOf(known) }
         ConfirmSheet(
             title = "Let ${req.name.ifBlank { "this person" }} join?",
-            text = "They used your invite. If you approve, they'll see everyone in this circle and everyone will see them.",
+            text = "They used your invite. If you approve, they'll see everyone in ${state.circles.firstOrNull { it.id == req.circleId }?.name ?: "this circle"} and everyone there will see them.",
             confirm = "Approve",
             confirmEnabled = matches,
             dismiss = "Deny",
@@ -785,21 +828,27 @@ private const val EVERYONE_INFO = "Shows the people from all your circles on one
 
 /**
  * Tap to turn sharing on or off. Usually just an icon: a blue location arrow while sharing, the
- * same arrow in red and crossed out while paused. When it changes, the pill widens smoothly to say
- * "Sharing" or "Paused", and shrinks back to the icon 5 seconds later.
+ * same arrow in red and crossed out while nothing is (see [SharingButton]). When it changes, the
+ * pill widens smoothly to say "Sharing", "Paused" or "Not sharing", and shrinks back to the icon
+ * 5 seconds later. Screen readers hear what a tap does ([action]), then that state.
  */
 @Composable
-private fun SharingToggle(sharing: Boolean, onToggle: () -> Unit) {
+private fun SharingToggle(button: SharingButton, action: String, onToggle: () -> Unit) {
+    val sharing = button == SharingButton.ON
+    val label = when (button) {
+        SharingButton.ON -> "Sharing"
+        SharingButton.PAUSED, SharingButton.CIRCLES_PAUSED, SharingButton.THIS_CIRCLE_PAUSED -> "Paused"
+        SharingButton.NOT_STARTED, SharingButton.NO_LOCATION, SharingButton.BLOCKED -> "Not sharing"
+    }
     var showLabel by remember { mutableStateOf(false) }
-    var seen by remember { mutableStateOf(sharing) }
-    LaunchedEffect(sharing) {
-        if (sharing == seen) return@LaunchedEffect
-        seen = sharing
+    var seen by remember { mutableStateOf(label) }
+    LaunchedEffect(label) {
+        if (label == seen) return@LaunchedEffect
+        seen = label
         showLabel = true
         delay(5_000)
         showLabel = false
     }
-    val label = if (sharing) "Sharing" else "Paused"
     val content by animateColorAsState(
         if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         androidx.compose.animation.core.tween(300),
@@ -815,7 +864,7 @@ private fun SharingToggle(sharing: Boolean, onToggle: () -> Unit) {
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 3.dp,
-        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = label },
+        modifier = Modifier.height(MAP_BUTTON_SIZE).semantics { contentDescription = action; stateDescription = label },
     ) {
         Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             SharingIcon(sharing, content, Modifier.size(22.dp))
@@ -855,6 +904,9 @@ private fun SharingIcon(sharing: Boolean, color: Color, modifier: Modifier) {
     }
 }
 
+/** What a screen reader says for the button that opens someone's profile. */
+internal fun profileLabel(isMe: Boolean, name: String): String = if (isMe) "Your profile" else "$name's profile"
+
 @Composable
 private fun MapButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.size(MAP_BUTTON_SIZE)) {
@@ -880,17 +932,21 @@ private fun PeopleList(
     shareStatus: ShareStatus,
     sharingBlocked: String?,
     onFixSharing: () -> Unit,
+    noConnection: Boolean,
     onStartSharing: () -> Unit,
     onResumeCircle: () -> Unit,
     hasLocationPermission: Boolean,
     onRequestLocation: () -> Unit,
     onReview: (JoinRequest) -> Unit,
+    onOpenCircle: (String) -> Unit,
+    onStopWaiting: (PendingJoin) -> Unit,
     onDismissRefusal: (String) -> Unit,
     onPerson: (String) -> Unit,
     onProfile: (String) -> Unit,
     personMenu: @Composable (pubkey: String, at: Offset?, onDismiss: () -> Unit) -> Unit,
 ) {
-    val requests = state.joinRequests.filter { it.circleId == circle.id }
+    // Requests for your other circles too (the banner says which), since only you can answer them.
+    val requests = state.joinRequests.filter { r -> state.circles.any { it.id == r.circleId } }.sortedBy { it.circleId != circle.id }
     val locs = remember(state.locations, state.circles, circle.id) { locationsFor(state, circle.id) }
     // One list per circle: rows animate when someone joins or moves inside a circle, but switching
     // circles must not slide the old rows into the new ones (it looked like every row left and came back).
@@ -916,6 +972,12 @@ private fun PeopleList(
                 exit = shrinkVertically(tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) + fadeOut(tween(140)),
             ) {
             Column {
+                Banner(
+                    visible = noConnection,
+                    text = "No connection. People may have moved since their last update" + (if (state.sharing) ", and yours can't be sent until you're back online." else "."),
+                    action = null,
+                    onAction = null,
+                )
                 Banner(visible = state.sharing && !hasLocationPermission, text = "Allow location access so your circle can see you.", action = "Allow", onAction = onRequestLocation)
                 Banner(visible = state.sharing && sharingBlocked != null, text = sharingBlocked ?: "", action = "Turn on", onAction = onFixSharing)
                 val others = circle.members.filter { it.pubkey != me }.joinToString(", ") { avatarFor(state, it.pubkey, me, it.name).name }
@@ -925,6 +987,10 @@ private fun PeopleList(
                     action = "Start sharing",
                     onAction = onStartSharing,
                 )
+                // Let into a circle while looking at another: say so here, since its own banner isn't on show.
+                state.circles.filter { !it.confirmed && it.id != circle.id }.forEach { c ->
+                    Banner(visible = true, text = "You're in ${c.name} now. Nobody there sees your location until you start sharing.", action = "Open", onAction = { onOpenCircle(c.id) })
+                }
                 Banner(
                     visible = state.sharing && circle.confirmed && circle.paused,
                     text = "You've paused sharing with ${circle.name}. You still see everyone here." +
@@ -953,10 +1019,10 @@ private fun PeopleList(
                     onAction = null,
                 )
                 requests.forEach { req ->
-                    Banner(visible = true, text = "${req.name.ifBlank { "Someone" }} wants to join ${circle.name}", action = "Review") { onReview(req) }
+                    Banner(visible = true, text = "${req.name.ifBlank { "Someone" }} wants to join ${state.circles.firstOrNull { it.id == req.circleId }?.name.orEmpty()}", action = "Review") { onReview(req) }
                 }
                 state.pendingJoins.forEach { p ->
-                    Banner(visible = true, text = "Waiting for ${p.inviterName.ifBlank { "the inviter" }} to let you into ${p.circleName}.", action = null, onAction = null)
+                    Banner(visible = true, text = "Waiting for ${p.inviterName.ifBlank { "the inviter" }} to let you into ${p.circleName}.", action = "Cancel", onAction = { onStopWaiting(p) })
                 }
                 state.joinRefusals.forEach { r ->
                     Banner(visible = true, text = "Couldn't join ${r.circleName}. ${r.message}", action = "OK") { onDismissRefusal(r.circleId) }
@@ -1030,7 +1096,7 @@ private fun PeopleList(
                     )
                 }
                 IconButton(onClick = { onProfile(m.pubkey) }) {
-                    Icon(AppIcons.Info, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(AppIcons.Info, contentDescription = profileLabel(m.pubkey == me, info.name), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1281,7 +1347,7 @@ private class Reveal(private val width: Float, private val height: Float, privat
 
 /** Set up, but not in any circle yet (left one, or waiting to be let in). */
 @Composable
-private fun NoCircles(state: AppState, onCreate: () -> Unit, onJoin: () -> Unit, onSettings: () -> Unit, onDismissRefusal: (String) -> Unit) {
+private fun NoCircles(state: AppState, onCreate: () -> Unit, onJoin: () -> Unit, onSettings: () -> Unit, onStopWaiting: (PendingJoin) -> Unit, onDismissRefusal: (String) -> Unit) {
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
     Column(Modifier.fillMaxHeight().widthIn(max = MAX_CONTENT_WIDTH).verticalScroll(rememberScrollState())) {
         TopBar("Opaq") { IconButton(onClick = onSettings) { Icon(AppIcons.Settings, contentDescription = "Settings") } }
@@ -1298,6 +1364,7 @@ private fun NoCircles(state: AppState, onCreate: () -> Unit, onJoin: () -> Unit,
             if (state.pendingJoins.isNotEmpty()) {
                 state.pendingJoins.forEach { p ->
                     Text("Waiting for ${p.inviterName.ifBlank { "the inviter" }} to let you into ${p.circleName}", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    TextButton(onClick = { onStopWaiting(p) }) { Text("Stop waiting") }
                 }
                 Caption("You'll see everyone on the map as soon as they approve.")
             } else {
