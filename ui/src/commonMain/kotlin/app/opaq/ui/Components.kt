@@ -1,5 +1,19 @@
 package app.opaq.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +23,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.semantics.contentDescription
@@ -49,11 +66,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +83,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -80,9 +100,13 @@ import androidx.compose.ui.unit.sp
 // Screen chrome
 // -------------------------------------------------------------------------------------------------
 
-/** A plain top bar: back arrow, title, optional actions. No divider, like Signal. */
+/**
+ * A plain top bar: back arrow, title, optional actions. No divider, like Signal. [onInfo] puts an
+ * info button just after the title, for a screen whose explanation lives in an [InfoSheet] rather
+ * than in text on the screen.
+ */
 @Composable
-fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun TopBar(title: String, onBack: (() -> Unit)? = null, onInfo: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -91,7 +115,14 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
             IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Spacer(Modifier.width(4.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (onInfo != null) {
+                IconButton(onClick = onInfo) {
+                    Icon(AppIcons.Info, contentDescription = "About $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         actions()
     }
 }
@@ -101,11 +132,12 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
 fun ScreenScaffold(
     title: String,
     onBack: () -> Unit,
+    onInfo: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(title, onBack, actions)
+        TopBar(title, onBack, onInfo, actions)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
             content = content,
@@ -137,19 +169,29 @@ fun SettingsRow(
     icon: ImageVector? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
+    /** The row sits in something that already has the 24 dp gutter, so it adds none of its own. */
+    inGutter: Boolean = false,
+    /** Drawn in the icon's place, up to 32 dp, like someone's picture. */
+    leading: (@Composable () -> Unit)? = null,
+    /** How the row is pressed when it's more than a button ([onClick]), like a switch. */
+    press: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else press)
             .heightIn(min = 56.dp)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = if (inGutter) 0.dp else 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = if (titleColor == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.onSurfaceVariant else titleColor, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(24.dp))
+        } else if (leading != null) {
+            // The text still lines up with the rows that have icons.
+            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { leading() }
+            Spacer(Modifier.width(16.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
@@ -256,18 +298,18 @@ fun ChoiceRow(title: String, subtitle: String? = null, icon: ImageVector? = null
         choiceSpring(),
         label = "choice colour",
     )
-    SettingsRow(title, subtitle, icon, titleColor = tint, onClick = onClick) { SelectedCheck(selected) }
+    SettingsRow(title, subtitle, icon, titleColor = tint, press = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)) { SelectedCheck(selected, description = null) } // the row itself says it's selected
 }
 
 /** The check at the end of a picked row. It keeps its space either way, so the text never shifts. */
 @Composable
-fun SelectedCheck(selected: Boolean) {
+fun SelectedCheck(selected: Boolean, description: String? = "Selected") {
     val shown by animateFloatAsState(if (selected) 1f else 0f, choiceSpring(), label = "check")
     Box(Modifier.size(24.dp)) {
         if (shown > 0.01f) {
             Icon(
                 AppIcons.Check,
-                contentDescription = if (selected) "Selected" else null,
+                contentDescription = description.takeIf { selected },
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp).graphicsLayer { scaleX = shown; scaleY = shown; alpha = shown },
             )
@@ -276,11 +318,12 @@ fun SelectedCheck(selected: Boolean) {
 }
 
 @Composable
-fun SwitchRow(title: String, subtitle: String?, checked: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, icon: ImageVector? = null, inGutter: Boolean = false, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     val change: (Boolean) -> Unit = { haptics.toggle(it); onChange(it) }
-    SettingsRow(title, subtitle, icon, onClick = { change(!checked) }) {
-        Switch(checked = checked, onCheckedChange = change)
+    // The whole row is the switch, so a screen reader says its name and whether it's on together.
+    SettingsRow(title, subtitle, icon, inGutter = inGutter, press = Modifier.toggleable(checked, role = Role.Switch, onValueChange = change)) {
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -305,6 +348,28 @@ fun rememberHaptics(): Haptics {
 // -------------------------------------------------------------------------------------------------
 // Buttons, cards, text
 // -------------------------------------------------------------------------------------------------
+
+/** How tall a pill button is: 14 dp above and below a 20 dp line of text. */
+val BOTTOM_BUTTON_HEIGHT = 48.dp
+
+/**
+ * Places a row of buttons pinned to the bottom of a screen (one drawn inside the safe area, as
+ * every screen but home is): the same gap at the sides as below, measured from what you can see
+ * (above the keyboard or a three-button bar; a gesture bar or home indicator only pushes it up when
+ * it's taller than the gap). On a phone with rounded screen corners the gap grows until the pill's
+ * ends are concentric with them (gap = corner radius - half the button's height), never below the
+ * 24 dp gutter.
+ */
+@Composable
+fun Modifier.bottomButtons(): Modifier {
+    val edge = bottomEdge()
+    val density = LocalDensity.current
+    val inset = maxOf(24.dp, edge.corner - BOTTOM_BUTTON_HEIGHT / 2)
+    val fromScreen = maxOf(edge.covered + inset, edge.reserved)
+    // The screen is already padded up by the safe area; add only what's still missing.
+    val safe = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
+    return padding(start = inset, end = inset, bottom = (fromScreen - safe).coerceAtLeast(0.dp))
+}
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -509,20 +574,14 @@ object AppIcons {
         moveTo(12f, 7f); lineTo(12f, 12f); lineTo(15.5f, 14f)
     }
 
-    /** A pill shape with a dot: the location indicator at the top of the screen. */
-    val Pill: ImageVector = stroke("Pill") {
-        moveTo(8f, 8f); lineTo(16f, 8f); arcTo(4f, 4f, 0f, false, true, 16f, 16f); lineTo(8f, 16f); arcTo(4f, 4f, 0f, false, true, 8f, 8f); close()
-        moveTo(9f, 12f); lineTo(9.01f, 12f)
-    }
-
-    /** A person with a plus: someone joined, or make them a manager. */
+    /** A person with a plus: someone joined. */
     val PersonAdd: ImageVector = stroke("PersonAdd") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)
         moveTo(19f, 8f); lineTo(19f, 14f); moveTo(16f, 11f); lineTo(22f, 11f)
     }
 
-    /** A person with a minus: someone left, or no longer a manager. */
+    /** A person with a minus: someone left. */
     val PersonRemove: ImageVector = stroke("PersonRemove") {
         moveTo(12.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 5.5f, 8f); arcTo(3.5f, 3.5f, 0f, true, true, 12.5f, 8f); close()
         moveTo(2f, 20f); curveTo(2f, 16f, 5f, 14f, 9f, 14f); curveTo(13f, 14f, 16f, 16f, 16f, 20f)
@@ -603,10 +662,25 @@ object AppIcons {
         moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f)
     }
 
+    /** A magnifying glass. */
+    val Search: ImageVector = stroke("Search") {
+        moveTo(17f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 4f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 17f, 10.5f); close()
+        moveTo(15.2f, 15.2f); lineTo(20f, 20f)
+    }
+
     val Close: ImageVector = stroke("Close") {
         moveTo(6f, 6f); lineTo(18f, 18f)
         moveTo(18f, 6f); lineTo(6f, 18f)
     }
+
+    /** The filled location arrow, tilted right like the sharing button on the map. */
+    val LocationArrow: ImageVector = ImageVector.Builder("LocationArrow", 24.dp, 24.dp, 24f, 24f).apply {
+        group(rotate = 25f, pivotX = 12f, pivotY = 12f) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 2.5f); lineTo(19.5f, 20.5f); lineTo(12f, 16.5f); lineTo(4.5f, 20.5f); close()
+            }
+        }
+    }.build()
 
     val ChevronDown: ImageVector = stroke("ChevronDown") {
         moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
@@ -708,13 +782,14 @@ object AppIcons {
         moveTo(17f, 3f); lineTo(17f, 7f); lineTo(13f, 7f)
     }
 
+    /** Three sliders: settings. */
     val Settings: ImageVector = stroke("Settings") {
-        moveTo(15f, 12f); arcTo(3f, 3f, 0f, true, true, 9f, 12f); arcTo(3f, 3f, 0f, true, true, 15f, 12f); close()
-        moveTo(12f, 2.5f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21.5f)
-        moveTo(2.5f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21.5f, 12f)
-        moveTo(5.3f, 5.3f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(18.7f, 18.7f)
-        moveTo(5.3f, 18.7f); lineTo(7f, 17f); moveTo(17f, 7f); lineTo(18.7f, 5.3f)
-        moveTo(19f, 12f); arcTo(7f, 7f, 0f, true, true, 5f, 12f); arcTo(7f, 7f, 0f, true, true, 19f, 12f); close()
+        moveTo(4f, 6f); lineTo(7f, 6f); moveTo(11f, 6f); lineTo(20f, 6f)
+        moveTo(4f, 12f); lineTo(12f, 12f); moveTo(16f, 12f); lineTo(20f, 12f)
+        moveTo(4f, 18f); lineTo(6f, 18f); moveTo(10f, 18f); lineTo(20f, 18f)
+        moveTo(11f, 6f); arcTo(2f, 2f, 0f, true, true, 7f, 6f); arcTo(2f, 2f, 0f, true, true, 11f, 6f); close()
+        moveTo(16f, 12f); arcTo(2f, 2f, 0f, true, true, 12f, 12f); arcTo(2f, 2f, 0f, true, true, 16f, 12f); close()
+        moveTo(10f, 18f); arcTo(2f, 2f, 0f, true, true, 6f, 18f); arcTo(2f, 2f, 0f, true, true, 10f, 18f); close()
     }
 
     val Share: ImageVector = stroke("Share") {
@@ -756,11 +831,32 @@ object AppIcons {
  * [onDismiss] runs when the sheet is swiped away, closed with back or tapped outside; the
  * [dismiss] button runs [onSecondary] if given (a real answer, like "Deny"), else [onDismiss].
  */
+/** A pick-one sheet's state, and a way to slide it down before acting on the pick. */
+@OptIn(ExperimentalMaterial3Api::class)
+internal class PickSheet(val state: SheetState, private val scope: kotlinx.coroutines.CoroutineScope) {
+    /** Slides the sheet down, as a swipe would, and only then runs [then] (which removes it). */
+    fun closeThen(then: () -> Unit) {
+        scope.launch { state.hide() }.invokeOnCompletion { then() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun rememberPickSheet(): PickSheet {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    return remember(state, scope) { PickSheet(state, scope) }
+}
+
 /** A short explanation in a sheet, with one button to close it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InfoSheet(title: String, text: String, onDismiss: () -> Unit, points: List<String> = emptyList()) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // OK slides the sheet down, as a swipe would, and only then removes it.
+    val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { if (!sheet.isVisible) onDismiss() } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -771,7 +867,7 @@ fun InfoSheet(title: String, text: String, onDismiss: () -> Unit, points: List<S
                 }
             }
             Spacer(Modifier.heightIn(min = 4.dp))
-            PrimaryButton("OK", onDismiss)
+            PrimaryButton("OK", close)
         }
     }
 }
@@ -811,24 +907,36 @@ fun ConfirmSheet(
     }
 }
 
-/** Asks for one line of text in a bottom sheet. */
+/** Puts the cursor in this field, with the keyboard up, when the sheet it's in opens ([enabled]). */
+@Composable
+fun Modifier.focusOnOpen(enabled: Boolean = true): Modifier {
+    val field = remember { FocusRequester() }
+    LaunchedEffect(enabled) { if (enabled) runCatching { field.requestFocus() } }
+    return focusRequester(field)
+}
+
+/** Asks for one line of text in a bottom sheet, its old text selected, ready to type over. */
 @Composable
 fun TextSheet(title: String, label: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val text = field.text
+    val done = { if (text.isNotBlank()) onConfirm(text.trim()) }
     ConfirmSheet(
         title = title,
         text = null,
         confirm = confirm,
-        onConfirm = { if (text.isNotBlank()) onConfirm(text.trim()) },
+        onConfirm = done,
         onDismiss = onDismiss,
     ) {
         OutlinedTextField(
-            value = text,
-            onValueChange = { text = it.take(40) },
+            value = field,
+            onValueChange = { v -> field = if (v.text.length <= 40) v else v.copy(text = v.text.take(40)) },
             label = { Text(label) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { done() }),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusOnOpen(),
         )
     }
 }

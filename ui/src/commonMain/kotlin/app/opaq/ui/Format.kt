@@ -17,7 +17,8 @@ object Format {
         else -> "${seconds / 86_400} d ago"
     }
 
-    fun isOffline(loc: MemberLocation?, now: Long): Boolean = loc == null || now - loc.time > Engine.OFFLINE_AFTER_SECONDS
+    fun isOffline(loc: MemberLocation?, now: Long): Boolean =
+        loc == null || now - loc.time > if (loc.restingSince != null) Engine.RESTING_OFFLINE_AFTER_SECONDS else Engine.OFFLINE_AFTER_SECONDS
 
     /**
      * What the ring round someone's picture says: exact, approximate (neighbourhood or city), or
@@ -52,6 +53,13 @@ object Format {
         usesMiles -> "${round(meters / 1609.344 * 10) / 10} mi"
         meters < 1000 -> "${(round(meters / 5) * 5).toLong()} m"
         else -> "${round(meters / 100) / 10} km"
+    }
+
+    /** How far off a shared position can be for what a circle is set to see: "about 30 ft", "about 1 mi". */
+    fun precisionSize(p: Precision): String = "about " + when (p) {
+        Precision.EXACT -> if (usesMiles) "30 ft" else "10 m"
+        Precision.NEIGHBORHOOD -> if (usesMiles) "1 mi" else "2 km"
+        Precision.CITY -> if (usesMiles) "10 mi" else "20 km"
     }
 
     /** "25 min", "3 h 10 min". */
@@ -113,10 +121,13 @@ object Format {
             // A drive held through a stop at lights (#155) says so rather than "0 mph".
             if (s != null && (loc.activity == Activity.DRIVING || loc.activity == Activity.CYCLING)) parts += if (s < 1f) "stopped" else speed(s)
         }
+        // An iPhone that has gone to sleep while still sends nothing more until it moves (#170).
+        val resting = loc.restingSince?.takeIf { !stale && loc.activity == Activity.STILL }
+        if (resting != null) parts += "here for ${duration((now - resting).coerceAtLeast(0))}"
         if (showBattery) loc.battery?.let { parts += "$it%" }
         // Shared roughly (#157): say so, with how far off it could be.
         approximate(loc)?.let { parts += it }
-        parts += ago(age)
+        if (resting == null) parts += ago(age)
         return parts.joinToString(" · ")
     }
 

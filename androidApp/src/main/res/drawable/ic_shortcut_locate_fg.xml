@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Foreground of a long-press shortcut icon: a 24-unit glyph in the middle of the 108 dp adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="34" android:translateY="34" android:scaleX="1.6667" android:scaleY="1.6667">
+        <path android:strokeColor="@color/shortcut_glyph" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M18,12 A6,6 0 1,1 6,12 A6,6 0 1,1 18,12 Z M12,2 L12,5 M12,19 L12,22 M2,12 L5,12 M19,12 L22,12" />
+    </group>
+</vector>

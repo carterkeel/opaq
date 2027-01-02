@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import platform.CoreLocation.kCLAuthorizationStatusDenied
 import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.Platform
@@ -84,8 +85,10 @@ object OpaqIos {
     val engine: Engine by lazy {
         // Debug builds may use a relay on this Mac over plain ws://; release builds never do.
         RelayUrls.allowLocalPlaintext = Platform.isDebugBinary
+        val store = IosStateStore()
+        DemoSeed.runIfRequested(store)
         Engine(
-            store = IosStateStore(),
+            store = store,
             scope = scope,
             now = ::epochSeconds,
             // A Kotlin String passed through C varargs isn't bridged to NSString and crashes; cast it.
@@ -207,9 +210,11 @@ object OpaqIos {
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidEnterBackgroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App in the background")
+            location.appBackgrounded()
         }
         center.addObserverForName(UIApplicationWillEnterForegroundNotification, `object` = null, queue = NSOperationQueue.mainQueue) { _ ->
             engine.diagnostic("App opened")
+            location.appOpened()
         }
     }
 
@@ -321,8 +326,7 @@ private fun IosRoot() {
     val link by app.incomingLink.collectAsState()
     val authorization by location.authorization.collectAsState()
     val message by platform.message.collectAsState()
-    val showIndicator by location.showIndicator.collectAsState()
-    val sharingSettings = remember(authorization, showIndicator) { platform.sharingSettings(location.hasAlways, showIndicator) }
+    val sharingSettings = remember(authorization) { platform.sharingSettings(location.hasAlways) }
     val state by app.engine.state.collectAsState()
     // Ask about notifications once someone can join or leave, after the location prompt (iOS shows
     // one system prompt at a time).
@@ -335,7 +339,9 @@ private fun IosRoot() {
             scope = app.scope,
             platform = platform,
             hasLocationPermission = location.hasPermission,
-            onRequestLocation = location::requestPermission,
+            // iOS asks once. After a refusal only its Settings can turn location on, so a tap goes there.
+            onRequestLocation = { if (authorization == kCLAuthorizationStatusDenied) platform.openAppSettings() else location.requestPermission() },
+            onAskLocation = location::requestPermission,
             sharingSettings = sharingSettings,
             incomingLink = link,
             onLinkHandled = { app.incomingLink.value = null },

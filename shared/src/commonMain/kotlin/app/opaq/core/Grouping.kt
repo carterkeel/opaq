@@ -62,6 +62,43 @@ object Grouping {
         return zoom.takeIf { it <= MAX_SPLIT_ZOOM }?.let { max(it, 0.0) }
     }
 
+    /**
+     * Where ([lat], [lon]) is drawn on a flat (untilted, unrotated) map at [zoom], in dp from where
+     * ([centerLat], [centerLon]) is drawn: on the copy of the world nearest the centre, so someone
+     * stays put on the map however far it's panned, even off screen or across the date line.
+     * Everyone in a group goes on the copy its middle ([anchorLat], [anchorLon]) is on, so
+     * a group spread over a wide area (zoomed right out) is never torn between two copies when
+     * the line half a world from the centre runs through it.
+     */
+    fun offsetFrom(
+        centerLat: Double, centerLon: Double, lat: Double, lon: Double, zoom: Double,
+        anchorLat: Double = lat, anchorLon: Double = lon,
+    ): Pair<Double, Double> {
+        val (cx, cy) = project(centerLat, centerLon)
+        val (x, y) = project(lat, lon)
+        val (ax, _) = project(anchorLat, anchorLon)
+        var dx = ax - cx
+        dx -= kotlin.math.floor(dx + 0.5)
+        dx += x - ax
+        val size = worldSize(zoom)
+        return dx * size to (y - cy) * size
+    }
+
+    /**
+     * Which of [xs] (screen x, dp) are drawn on the same copy of the world as most of them, when the
+     * world is drawn [world] dp wide. Zoomed right out, a group that just split can have its people
+     * on different copies (each on their own one now), a world apart on screen; the pointer it
+     * shrinks away with must join only the faces on one copy, or it's drawn reaching across the
+     * screen to the middle of nowhere. Indices in order; all of them when [world] isn't known.
+     */
+    fun onOneCopy(xs: FloatArray, world: Float): List<Int> {
+        if (xs.isEmpty() || !(world > 0f)) return xs.indices.toList()
+        val copy = IntArray(xs.size) { kotlin.math.round((xs[it] - xs[0]) / world).toInt() }
+        val most = copy.toList().groupingBy { it }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<Int, Int>> { it.value }.thenBy { kotlin.math.abs(it.key) }).first().key
+        return xs.indices.filter { copy[it] == most }
+    }
+
     private fun worldSize(zoom: Double) = 512.0 * pow2(zoom)
 
     private fun pow2(z: Double) = kotlin.math.exp(z * ln(2.0))

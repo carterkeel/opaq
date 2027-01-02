@@ -1,5 +1,9 @@
 package app.opaq.ui
 
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -65,6 +69,7 @@ import app.opaq.core.HistorySegments
 import app.opaq.core.LocationHistory
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
+import kotlinx.coroutines.delay
 
 /** Colour of an activity on the history map and in the list. */
 internal fun activityColorHex(a: Activity): String = when (a) {
@@ -83,19 +88,17 @@ private fun activityColor(a: Activity): Color = Color(("FF" + activityColorHex(a
 fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String, actions: Actions, onBack: () -> Unit) {
     val member = state.circles.firstOrNull { it.id == circleId }?.members?.firstOrNull { it.pubkey == pubkey }
     val name = avatarFor(state, pubkey, me, member?.name ?: "").name
-    val today = remember { localDayStart(epochSeconds()) }
-    var day by remember { mutableLongStateOf(today) }
+    val today = rememberToday()
+    var day by rememberSaveable { mutableLongStateOf(today) }
     val nextDay = localDayStart(day + 25 * 3600)
     val oldest = localDayStart(epochSeconds() - (state.historyDays - 1).coerceAtLeast(0) * 86_400L)
     var points by remember { mutableStateOf<List<HistoryPoint>?>(null) }
     // Reload when the day changes, history settings change, or a new update arrives today.
     val latest = state.locations[circleId]?.get(pubkey)?.time
+    val reload = rememberHistoryReload()
     LaunchedEffect(day, state.historyDays, if (day == today) latest else null) {
-        val requested = day
-        actions.history(pubkey, requested, nextDay) { loaded ->
-            // Loads run on the app scope and can finish out of order: drop one for a day no longer shown.
-            if (requested == day) points = loaded
-        }
+        // Leaving this day (or this screen) cancels the load, so a stale one is never shown.
+        points = reload.load(day to state.historyDays) { actions.history(pubkey, day, nextDay) }
     }
     val segments = remember(points) { HistorySegments.build(points.orEmpty()) }
     // The selected stretch, by index. Cleared on another day, and when a reload changes how many
@@ -216,12 +219,20 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
         val from = slot
         val whole = root
         if (canFull && from != null && whole != null) {
-            val w = lerp(from.width, whole.size.width.toFloat(), grow)
-            val h = lerp(from.height, whole.size.height.toFloat(), grow)
-            val x = lerp(from.left, 0f, grow)
-            val y = lerp(from.top, 0f, grow)
+            // Full screen means the whole window, under the status bar and home indicator too, like the
+            // place map. The screen's root sits inside them, so it's placed by the window's corners.
+            val window = LocalWindowInfo.current.containerSize
+            val origin = whole.positionInWindow()
+            val barBottom = with(LocalDensity.current) { ((window.height - origin.y - whole.size.height).coerceAtLeast(0f) * grow).toDp() }
+            val barStart = with(LocalDensity.current) { (origin.x * grow).toDp() }
+            val w = lerp(from.width, window.width.toFloat(), grow)
+            val h = lerp(from.height, window.height.toFloat(), grow)
+            val x = lerp(from.left, -origin.x, grow)
+            val y = lerp(from.top, -origin.y, grow)
             Box(
                 Modifier
+                    // Unbounded, so the screen's own size (inside the bars) doesn't cap the map's.
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                     .layout { measurable, _ ->
                         val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)))
@@ -230,29 +241,16 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                     .clip(RoundedCornerShape((20f * (1f - grow)).dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                key(state.darkMap) { HistoryMap(shown, segments, focus, Modifier.fillMaxSize(), darkMap = state.darkMap) }
+                HistoryMap(shown, segments, focus, Modifier.fillMaxSize(), darkMap = LocalMapDark.current)
+                if (grow > 0.01f) StatusBarFade(with(LocalDensity.current) { origin.y.toDp() }, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = grow })
                 Text(
                     MAP_ATTRIBUTION,
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = mapCreditColor(),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = barStart, bottom = barBottom).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
-                // A round button in the app's surface colour, like the other buttons over maps.
-                Surface(
-                    onClick = { fullMap = !fullMap },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (fullMap) AppIcons.FullscreenExit else AppIcons.Fullscreen,
-                            contentDescription = if (fullMap) "Exit full screen" else "Full screen",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+                // Full screen, the way out is at the top right instead, as on the place map.
+                if (!fullMap) MapRoundButton(AppIcons.Fullscreen, "Full screen", Modifier.align(Alignment.BottomEnd).padding(10.dp)) { fullMap = true }
             }
         }
         // Full screen: the way back and the day, fading in as the map grows.
@@ -268,6 +266,8 @@ fun HistoryScreen(state: AppState, me: String, circleId: String, pubkey: String,
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), shadowElevation = 2.dp, modifier = Modifier.weight(1f)) {
                     dayRow()
                 }
+                Spacer(Modifier.width(12.dp))
+                MapRoundButton(AppIcons.FullscreenExit, "Exit full screen", Modifier) { fullMap = false }
             }
         }
     }
@@ -315,27 +315,66 @@ private fun SegmentRow(seg: HistorySegment, selected: Boolean, onClick: () -> Un
     }
 }
 
+/** When today started. Moves on at midnight while a screen stays open, so "Today" never means yesterday. */
+@Composable
+internal fun rememberToday(): Long = localDayStart(rememberNow())
+
 /** Settings: how long this phone keeps location history. Keeping more needs the PIN. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryDaysSheet(current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val sheet = rememberPickSheet()
+    // A pick slides the sheet away before it closes, rather than it vanishing.
+    val pick: (Int) -> Unit = { value -> sheet.closeThen { onPick(value) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         // Scrolls when the phone is sideways and the list is taller than the screen.
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text("Keep location history for", style = MaterialTheme.typography.titleLarge, modifier = Gutter)
             Caption(
                 "Where people in your circles have been, kept only on this phone, so you can look back from their profile. " +
-                    "Shorter deletes older days now.",
+                    "Shorter deletes older days.",
                 Gutter.then(Modifier.padding(top = 4.dp, bottom = 8.dp)),
             )
             listOf(0, 1, 7, 30, LocationHistory.MAX_DAYS).forEach { days ->
                 SettingsRow(
                     Format.historyDays(days),
                     if (days == LocationHistory.DEFAULT_DAYS) "Default" else null,
-                    if (days == current) AppIcons.Check else null,
-                    onClick = { onPick(days) },
-                )
+                    onClick = { pick(days) },
+                ) { SelectedCheck(days == current) }
             }
         }
     }
 }
+
+/**
+ * Spaces out history reloads (#271). While someone is moving, an update arrives every ~10 s, and
+ * each one used to re-read and re-decrypt the whole day, rebuild its stretches and redo the drawn
+ * path against the roads on screen. Late in a long day that's a lot of work every few seconds, and
+ * loads that couldn't be cancelled piled up behind each other until the app ran out of memory.
+ *
+ * A load for something new ([load]'s key: another day, person or history setting) runs at once.
+ * A reload for the same key, because a new update came in, waits until [RELOAD_SECONDS] after the
+ * last load; newer updates in the meantime restart the effect, which still waits only that long.
+ */
+internal class HistoryReload {
+    private var loadedFor: Any? = null
+    private var loadedAt = 0L
+
+    suspend fun load(key: Any, read: suspend () -> List<HistoryPoint>): List<HistoryPoint> {
+        if (key == loadedFor) {
+            val wait = loadedAt + RELOAD_SECONDS - epochSeconds()
+            if (wait > 0) delay(wait * 1000)
+        }
+        val loaded = read()
+        loadedFor = key
+        loadedAt = epochSeconds()
+        return loaded
+    }
+
+    companion object {
+        const val RELOAD_SECONDS = 30L
+    }
+}
+
+@Composable
+internal fun rememberHistoryReload(): HistoryReload = remember { HistoryReload() }

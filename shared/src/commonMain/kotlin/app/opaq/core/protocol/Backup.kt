@@ -22,13 +22,15 @@ import kotlinx.serialization.json.Json
 data class BackupData(
     val v: Int = 1,
     val identitySecretHex: String,
+    /** The ML-KEM-768 key's 64-byte seed (hex). Missing in older backups and from iPhones before iOS 26; a new one is made then. */
+    val kemSeedHex: String? = null,
     val myName: String,
     val myColor: Int? = null,
     val myPhoto: String? = null,
     val relays: List<String>,
     /** [AppState.relayDefaultsVersion]; missing in older backups, whose relay lists then get the newer defaults. */
     val relayDefaultsVersion: Int = 0,
-    val shareBattery: Boolean = false,
+    val shareBattery: Boolean = true,
     val showPhotos: Boolean = true,
     val circles: List<Circle>,
     val contacts: Map<String, Contact> = emptyMap(),
@@ -71,6 +73,7 @@ object Backups {
 
     fun fromState(s: AppState): BackupData = BackupData(
         identitySecretHex = s.identitySecretHex,
+        kemSeedHex = s.kemSeedHex,
         myName = s.myName,
         myColor = s.myColor,
         myPhoto = s.myPhoto,
@@ -80,7 +83,9 @@ object Backups {
         showPhotos = s.showPhotos,
         // Only current keys: replaced keys and control keys of earlier epochs never go into a backup.
         circles = s.circles.map {
-            it.copy(previousKeyHex = null, previousEpoch = null, previousValidUntil = null, previousKeyDay = null, oldControls = emptyList(), pendingAcks = emptyList(), handoverSecretHex = null, handoverUntil = 0)
+            it.copy(previousKeyHex = null, previousEpoch = null, previousValidUntil = null, previousKeyDay = null, oldControls = emptyList(), pendingAcks = emptyList(), handoverSecretHex = null, handoverUntil = 0,
+                // Who was heard from when: an old backup restored later mustn't make everyone look gone.
+                lastHeard = emptyMap())
         },
         contacts = s.contacts,
         pendingJoins = s.pendingJoins,
@@ -91,6 +96,7 @@ object Backups {
     /** Fresh app state from a backup. Sharing starts paused so nothing goes out before you check. */
     fun toState(b: BackupData): AppState = AppState(
         identitySecretHex = b.identitySecretHex,
+        kemSeedHex = b.kemSeedHex?.takeIf { it.length == 128 && it.all { c -> c in "0123456789abcdef" } },
         myName = b.myName,
         myColor = b.myColor,
         myPhoto = b.myPhoto,
@@ -99,7 +105,7 @@ object Backups {
         sharing = false,
         shareBattery = b.shareBattery,
         showPhotos = b.showPhotos,
-        circles = b.circles,
+        circles = b.circles.map { it.copy(lastHeard = emptyMap()) },
         contacts = b.contacts,
         pendingJoins = b.pendingJoins,
         lastCircleId = b.lastCircleId,

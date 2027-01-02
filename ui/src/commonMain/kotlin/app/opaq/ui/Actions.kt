@@ -45,13 +45,23 @@ class Actions(
         }
     }
 
-    /** Reads location history for [pubkey] between [from] and [to] (seconds) and hands it back on the main thread. */
-    fun history(pubkey: String, from: Long, to: Long, onResult: (List<HistoryPoint>) -> Unit) {
-        scope.launch {
-            val points = runCatching { engine.history(pubkey, from, to) }.getOrDefault(emptyList())
-            withContext(Dispatchers.Main) { onResult(points) }
+    /**
+     * Reads location history for [pubkey] between [from] and [to] (seconds), off the main thread.
+     * Called from the screen's own effect, so a load for a screen that has gone, or for a day no
+     * longer shown, is dropped rather than queued up behind newer ones on the app scope (#271).
+     */
+    suspend fun history(pubkey: String, from: Long, to: Long): List<HistoryPoint> = withContext(Dispatchers.Default) {
+        try {
+            engine.history(pubkey, from, to)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
+
+    /** How many days of history keeping only [days] would delete now. */
+    suspend fun historyDaysLost(days: Int): Int = withContext(Dispatchers.Default) { engine.historyDaysLost(days) }
 
     fun setHistoryDays(days: Int) = launchAction { engine.setHistoryDays(days) }
 
@@ -62,6 +72,7 @@ class Actions(
     fun deletePlace(id: String, done: () -> Unit) = launchAction(after = done) { engine.deletePlace(id) }
 
     /** Diagnostic logs (#154). */
+    fun setSleepWhileStill(on: Boolean) = launchAction { engine.setSleepWhileStill(on) }
     fun setKeepDiagnostics(on: Boolean) = launchAction { engine.setKeepDiagnostics(on) }
 
     fun clearDiagnostics(done: () -> Unit = {}) = launchAction(after = done) { engine.clearDiagnostics() }
@@ -79,7 +90,7 @@ class Actions(
     fun setSharing(on: Boolean) = launchAction(after = { if (on) platform.ensureSharingService() }) { engine.setSharing(on) }
     fun setShareBattery(on: Boolean) = launchAction { engine.setShareBattery(on) }
     fun setShowPhotos(on: Boolean) = launchAction { engine.setShowPhotos(on) }
-    fun setDarkMap(on: Boolean) = launchAction { engine.setDarkMap(on) }
+    fun setMapMode(mode: String) = launchAction { engine.setMapMode(mode) }
     fun setThemeMode(mode: String) = launchAction { engine.setThemeMode(mode) }
     fun setPeoplePanelHidden(hidden: Boolean) = launchAction { engine.setPeoplePanelHidden(hidden) }
     fun setLastCircle(circleId: String) = launchAction { engine.setLastCircle(circleId) }
@@ -119,6 +130,9 @@ class Actions(
         engine.setSetupDone()
     }
 
+    /** Stops waiting for someone to let us into a circle. */
+    fun cancelJoin(circleId: String) = launchAction { engine.cancelJoin(circleId) }
+
     fun dismissJoinRefusal(circleId: String) = launchAction { engine.dismissJoinRefusal(circleId) }
 
     fun setCirclePrecision(circleId: String, precision: Precision) = launchAction { engine.setCirclePrecision(circleId, precision) }
@@ -131,7 +145,6 @@ class Actions(
     fun removeMember(circleId: String, pubkey: String) = launchAction { engine.removeMember(circleId, pubkey) }
     fun leaveCircle(circleId: String) = launchAction { engine.leaveCircle(circleId) }
     fun deleteCircle(circleId: String) = launchAction { engine.deleteCircle(circleId) }
-    fun setManager(circleId: String, pubkey: String, manager: Boolean) = launchAction { engine.setManager(circleId, pubkey, manager) }
     fun transferAdmin(circleId: String, pubkey: String) = launchAction { engine.transferAdmin(circleId, pubkey) }
 
     /** Reads unreadable saved state again; [onDone] runs either way. */

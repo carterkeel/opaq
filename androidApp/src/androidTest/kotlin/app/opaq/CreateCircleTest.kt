@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -44,22 +45,62 @@ class CreateCircleTest {
 
     private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
+    /**
+     * Makes the next lookup read the screen as it is now. UI Automator keeps a cache of what's on
+     * screen and only refreshes it when the app reports a change, and Compose doesn't always report
+     * one: a section that expanded, a page that scrolled. Then a lookup sees the screen from seconds
+     * earlier: "Create" missing for 30 s while plainly on screen (seen on a recording), or a page
+     * frozen mid-animation that scrolls never move. Clearing the cache before each look fixes that
+     * (Android 14 and later, as in CI).
+     */
+    private fun fresh() {
+        if (Build.VERSION.SDK_INT >= 34) runCatching { InstrumentationRegistry.getInstrumentation().uiAutomation.clearCache() }
+    }
+
+    /** Looks for [selector] on a freshly read screen until it shows, or [timeoutMs] passes. */
+    private fun find(selector: BySelector, timeoutMs: Long = 20_000): UiObject2? {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            fresh()
+            device.findObject(selector)?.let { return it }
+            if (System.currentTimeMillis() >= until) return null
+            Thread.sleep(250)
+        }
+    }
+
+    /** Waits, reading the screen afresh each time, until [selector] has gone. */
+    private fun gone(selector: BySelector, timeoutMs: Long): Boolean {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            fresh()
+            if (!device.hasObject(selector)) return true
+            if (System.currentTimeMillis() >= until) return false
+            Thread.sleep(250)
+        }
+    }
+
+    /** Logs what's on screen and saves a screenshot, for a step that failed. */
+    private fun failedHere(what: String) {
+        logScreen()
+        shot("failed-" + what.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40))
+    }
+
     /** Waits for the home map, known by its circle button. */
     private fun waitForHome(timeoutMs: Long = 20_000): UiObject2 =
-        device.wait(Until.findObject(By.desc("Switch circle")), timeoutMs) ?: run {
-            logScreen()
+        find(By.desc("Switch circle"), timeoutMs) ?: run {
+            failedHere("home")
             error("The home screen didn't appear within ${timeoutMs / 1000} s")
         }
 
     /** Opens the invite screen from the circle menu. */
     private fun openInvite() {
         tapDescUntil("Switch circle", expected = "New circle")
-        (device.wait(Until.findObject(By.textStartsWith("Invite to")), 10_000) ?: error("no Invite row in the circle menu")).click()
+        (find(By.textStartsWith("Invite to"), 10_000) ?: error("no Invite row in the circle menu")).click()
     }
 
     private fun waitFor(text: String, timeoutMs: Long = 20_000): UiObject2 =
-        device.wait(Until.findObject(By.text(text)), timeoutMs) ?: run {
-            logScreen()
+        find(By.text(text), timeoutMs) ?: run {
+            failedHere(text)
             error("\"$text\" didn't appear within ${timeoutMs / 1000} s")
         }
 
@@ -70,8 +111,8 @@ class CreateCircleTest {
     private fun tapUntil(label: String, expected: String) {
         repeat(3) {
             dismissSystemDialogs()
-            device.wait(Until.findObject(By.text(label)), 10_000)?.click()
-            if (device.wait(Until.hasObject(By.text(expected)), 10_000)) return
+            find(By.text(label), 10_000)?.click()
+            if (find(By.text(expected), 10_000) != null) return
         }
         waitFor(expected, 1_000)
     }
@@ -86,16 +127,17 @@ class CreateCircleTest {
             hideKeyboard() // the keyboard can cover the next field, so a tap on it lands on a key
             val ok = runCatching {
                 val dots = By.text("•".repeat(pin.length))
-                val before = device.findObjects(dots).size
-                val field = device.wait(Until.findObject(By.text(label)), 5_000) ?: error("no \"$label\" field")
+                fun dotFields(): Int { fresh(); return device.findObjects(dots).size }
+                val before = dotFields()
+                val field = find(By.text(label), 5_000) ?: error("no \"$label\" field")
                 field.click()
                 device.waitForIdle()
                 device.executeShellCommand("input text $pin")
                 device.waitForIdle()
                 // The field shows one dot per digit once the text arrived.
                 val deadline = System.currentTimeMillis() + 3_000
-                while (device.findObjects(dots).size <= before && System.currentTimeMillis() < deadline) Thread.sleep(100)
-                device.findObjects(dots).size > before
+                while (dotFields() <= before && System.currentTimeMillis() < deadline) Thread.sleep(100)
+                dotFields() > before
             }.getOrDefault(false)
             if (ok) return
             Log.e(TAG, "\"$label\" didn't take the PIN (attempt ${attempt + 1})")
@@ -126,7 +168,10 @@ class CreateCircleTest {
     }
 
     /** Whether [label] is on screen, as a content description (icon buttons) or as text (list rows). */
-    private fun shows(label: String) = device.hasObject(By.desc(label)) || device.hasObject(By.text(label))
+    private fun shows(label: String): Boolean {
+        fresh()
+        return device.hasObject(By.desc(label)) || device.hasObject(By.text(label))
+    }
 
     /**
      * Like [tapUntil], for a button found by its content description. [expected] may be either a
@@ -138,7 +183,7 @@ class CreateCircleTest {
             // The button can be redrawn between finding and tapping it (the sharing pill widens and
             // narrows); then the next round finds it again.
             try {
-                device.wait(Until.findObject(By.desc(label)), 10_000)?.click()
+                find(By.desc(label), 10_000)?.click()
             } catch (_: androidx.test.uiautomator.StaleObjectException) {
             }
             val until = System.currentTimeMillis() + 10_000
@@ -147,8 +192,7 @@ class CreateCircleTest {
                 Thread.sleep(250)
             }
         }
-        logScreen()
-        shot("failed-${label.lowercase().replace(' ', '-')}")
+        failedHere(label)
         error("\"$expected\" didn't appear")
     }
 
@@ -168,10 +212,11 @@ class CreateCircleTest {
     private fun scrollTo(text: String, up: Boolean = false): UiObject2 {
         // A list under a map is short, so each scroll moves it only a little: allow plenty.
         repeat(15) {
-            device.findObject(By.text(text))?.let { return it }
+            find(By.text(text), 0)?.let { return it }
             // Scroll the scrollable part, keeping clear of the screen's bottom edge: a swipe that
             // starts there is the system's "go home" gesture and sends the app to the background.
             // The map counts as scrollable too; the screen's list is the one reaching lowest.
+            fresh()
             device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.bottom }?.let { list ->
                 list.setGestureMargin((device.displayHeight * 0.15).toInt())
                 list.scroll(if (up) androidx.test.uiautomator.Direction.UP else androidx.test.uiautomator.Direction.DOWN, 0.9f)
@@ -180,7 +225,7 @@ class CreateCircleTest {
             // That scroll sometimes doesn't move the setup checklist at all (it missed "Open the map"
             // 15 times in a row in CI), so also drag the middle of the screen like a finger would,
             // well clear of both edges.
-            if (device.findObject(By.text(text)) == null) {
+            if (find(By.text(text), 0) == null) {
                 val x = device.displayWidth / 2
                 val (from, to) = (device.displayHeight * 0.65).toInt() to (device.displayHeight * 0.35).toInt()
                 if (up) device.swipe(x, to, x, from, 25) else device.swipe(x, from, x, to, 25)
@@ -199,6 +244,7 @@ class CreateCircleTest {
     }
 
     private fun dismissSystemDialogs() {
+        fresh()
         listOf("Wait", "OK").forEach { button ->
             device.findObject(By.pkg("android").text(button))?.let {
                 Log.e(TAG, "dismissing a system dialog with \"$button\"")
@@ -210,6 +256,7 @@ class CreateCircleTest {
 
     /** Logs the texts and descriptions on screen, so a failed step in CI shows what was there instead. */
     private fun logScreen() {
+        fresh()
         val out = ByteArrayOutputStream()
         runCatching { device.dumpWindowHierarchy(out) }
         fun attr(node: String, name: String) = Regex(""" $name="([^"]*)"""").find(node)?.groupValues?.get(1).orEmpty()
@@ -232,7 +279,7 @@ class CreateCircleTest {
         // Setup, step 1: name.
         waitFor("What should people call you?")
         shot("setup-name")
-        val nameField = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: error("no name field")
+        val nameField = find(By.clazz("android.widget.EditText"), 10_000) ?: error("no name field")
         nameField.click()
         nameField.text = "Tester"
         device.pressBack() // close the keyboard
@@ -267,21 +314,21 @@ class CreateCircleTest {
         // The home screen with the map and people sheet appears and keeps running.
         waitForHome(30_000)
         Thread.sleep(25_000)
-        assertNotNull("Home screen is gone after 25 s (did the app crash?)", device.findObject(By.desc("Switch circle")))
+        assertNotNull("Home screen is gone after 25 s (did the app crash?)", find(By.desc("Switch circle"), 2_000))
         shot("home")
 
         // Sharing toggle on the map.
-        // The sharing button is an icon described as "Sharing" or "Paused"; it says so in words for 5 s after a tap.
-        tapDescUntil("Sharing", expected = "Paused")
+        // The sharing button is an icon described by what a tap does; it says "Sharing" or "Paused" for 5 s after one.
+        tapDescUntil("Pause sharing", expected = "Paused")
         shot("sharing-paused")
-        tapDescUntil("Paused", expected = "Sharing")
+        tapDescUntil("Start sharing", expected = "Sharing")
 
         // Invite screen with a QR code, as a link several people can use (#53). Creating an invite
         // asks for the PIN once the last entry is old.
         openInvite()
         waitFor("Let more than one person use this link").click()
         waitFor("Create invite").click()
-        if (device.wait(Until.hasObject(By.text("Enter your PIN")), 5_000)) {
+        if ((find(By.text("Enter your PIN"), 5_000) != null)) {
             typePin("PIN")
             waitFor("Continue").click()
         }
@@ -292,13 +339,17 @@ class CreateCircleTest {
         // Below the QR code, so a small screen has to scroll to them.
         scrollTo("Share link")
         // Short links (#195): the longer link for older versions is a tap away.
-        scrollTo("Compatibility issues?").click()
+        // A tap while the page is still settling after that swipe only stops it, so tap again if need be.
+        for (attempt in 1..3) {
+            scrollTo("Compatibility issues?").click()
+            if (find(By.text("Try a longer link"), 5_000) != null) break
+        }
         waitFor("Try a longer link")
         shot("invite-longer-link")
         waitFor("Copy longer link")
         // Closed with Cancel: copying would put Android's clipboard bubble over the buttons below.
         waitFor("Cancel").click()
-        device.wait(Until.gone(By.text("Try a longer link")), 10_000)
+        gone(By.text("Try a longer link"), 10_000)
         scrollTo("Cancel this invite").click()
         waitFor("Create invite")
         device.pressBack()
@@ -309,7 +360,7 @@ class CreateCircleTest {
             Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/join"), context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         )
-        device.wait(Until.findObject(By.textContains("invite link is incomplete")), 20_000) ?: run {
+        find(By.textContains("invite link is incomplete"), 20_000) ?: run {
             logScreen()
             error("the join screen didn't say the link is incomplete")
         }
@@ -323,7 +374,7 @@ class CreateCircleTest {
             Intent(Intent.ACTION_VIEW, Uri.parse("https://opaq.me/j#AUs3Qm2xVb9TpL4wYc8RnD3sFgH6jZ1aEuQ5"), context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         )
-        device.wait(Until.findObject(By.textContains("Couldn't find this invite")), 40_000) ?: run {
+        find(By.textContains("Couldn't find this invite"), 40_000) ?: run {
             logScreen()
             error("the join screen didn't finish looking up the short link")
         }
@@ -335,7 +386,7 @@ class CreateCircleTest {
         waitForHome()
         tapDescUntil("Switch circle", expected = "New circle")
         waitFor("New circle").click()
-        val circleName = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: error("no circle name field")
+        val circleName = find(By.clazz("android.widget.EditText"), 10_000) ?: error("no circle name field")
         circleName.text = "Friends"
         waitFor("Create").click()
         waitForHome()
@@ -343,29 +394,33 @@ class CreateCircleTest {
         tapDescUntil("Switch circle", expected = "Everyone")
         waitFor("Everyone").click()
         // "1 person from all your circles" or "N people …": the test's circles may hold just you.
-        device.wait(Until.findObject(By.textContains("from all your circles")), 20_000) ?: run {
+        find(By.textContains("from all your circles"), 20_000) ?: run {
             logScreen()
             error("Everyone's caption didn't appear within 20 s")
         }
+        // The menu stays open after a pick: close it to see the map.
+        device.pressBack()
         Thread.sleep(3_000)
         shot("everyone")
         zoomMapOut()
         tapDescUntil("Switch circle", expected = "Family")
         waitFor("Family").click()
+        Thread.sleep(600)
+        device.pressBack()
         waitForHome()
         Thread.sleep(3_000)
-        assertNotNull("The map crashed switching circles while zoomed out", device.findObject(By.desc("Switch circle")))
+        assertNotNull("The map crashed switching circles while zoomed out", find(By.desc("Switch circle"), 2_000))
 
         // Settings, then back to the map.
         waitForHome()
-        (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
+        (find(By.desc("Settings"), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance")
         shot("settings")
         // Each section opens on its own screen (#108). A row from each shows it opened.
         listOf(
             "Sharing" to "Share my location",
             "Circles" to "Family",
-            "Appearance" to "Dark map",
+            "Appearance" to "Map",
             "Privacy" to "Location history",
             "Security" to "Security log",
             "Backups" to "Back up to a file",
@@ -380,20 +435,37 @@ class CreateCircleTest {
         // Place alerts (#151): add one where the map is, see it listed, then delete it.
         waitFor("Place alerts").click()
         waitFor("Add a place").click()
-        waitFor("Move the map and tap where the place should be.")
-        val placeName = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: error("no place name field")
-        placeName.click()
+        // Adding a place is a few steps: name, then where it is, then when to alert.
+        val placeName = find(By.clazz("android.widget.EditText"), 20_000) ?: run { logScreen(); error("The new place screen didn't open") }
         placeName.text = "Home"
         device.pressBack() // close the keyboard
+        waitFor("Next").click()
+        waitFor("Where is it?")
+        // Once this phone has shared a location, "Move to someone" on the map lists everyone (you
+        // first), and picking one moves the place to them.
+        find(By.text("Move to someone"), 5_000)?.let { move ->
+            move.click()
+            waitFor("Put it where someone is")
+            waitFor("You").click()
+            device.wait(Until.gone(By.text("Put it where someone is")), 10_000)
+        }
         Thread.sleep(2_000) // let the map load
         shot("place-new")
-        waitFor("Add place").click() // pinned under the settings, no scrolling needed
+        waitFor("Next").click()
+        // With two or more circles (this test has made several by now) a step asks which one the
+        // place is for; the default, every circle, is fine.
+        find(By.text("Who should it watch?"), 5_000)?.let {
+            shot("place-circles")
+            waitFor("Next").click()
+        }
+        waitFor("Alert me when someone")
+        waitFor("Add place").click() // the last step saves
         waitFor("Add a place")
         waitFor("Home")
         shot("places")
         waitFor("Home").click()
         waitFor("Edit place")
-        (device.wait(Until.findObject(By.desc("Delete place")), 10_000) ?: error("no Delete place button")).click()
+        (find(By.desc("Delete place"), 10_000) ?: error("no Delete place button")).click()
         waitFor("Delete").click()
         waitFor("Add a place")
         device.pressBack()
@@ -405,19 +477,20 @@ class CreateCircleTest {
         waitFor("Latest events")
         shot("diagnostics")
         // Back to the map and into Settings again, which opens at the top, rather than scrolling
-        // all the way back up.
+        // all the way back up. Settings is known by its title: coming back from a sub-screen it
+        // starts at the top, so the "Diagnostic logs" row is off screen.
         device.pressBack()
-        waitFor("Diagnostic logs")
+        waitFor("Settings")
         device.pressBack()
         waitForHome()
-        (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
+        (find(By.desc("Settings"), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance")
 
         // The app's own theme, then back to following the phone.
         waitFor("Appearance").click()
         waitFor("Theme").click()
         waitFor("Dark").click()
-        waitFor("Dark map")
+        waitFor("Map")
         shot("settings-theme-dark")
         waitFor("Theme").click()
         waitFor("System default").click()
@@ -437,7 +510,7 @@ class CreateCircleTest {
         waitForHome()
 
         // Your profile, then your location history (#58).
-        (device.wait(Until.findObject(By.desc("Profile")), 10_000) ?: error("no Profile button")).click()
+        (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
         waitFor("Location history")
         shot("profile")
         waitFor("Location history").click()
@@ -455,7 +528,7 @@ class CreateCircleTest {
         try {
             waitForHome()
             shot("dark-home")
-            (device.wait(Until.findObject(By.desc("Profile")), 10_000) ?: error("no Profile button")).click()
+            (find(By.desc("Your profile"), 10_000) ?: error("no profile button")).click()
             waitFor("Location history")
             shot("dark-profile")
             waitFor("Location history").click()
@@ -464,7 +537,7 @@ class CreateCircleTest {
             shot("dark-history")
             device.pressBack()
             device.pressBack()
-            (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
+            (find(By.desc("Settings"), 10_000) ?: error("no Settings button")).click()
             waitFor("Appearance")
             shot("dark-settings")
             device.pressBack()

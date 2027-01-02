@@ -30,13 +30,14 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.opaq.core.GeoPoint
-import app.opaq.core.Grouping
+import app.opaq.core.HistoryPath
+import app.opaq.core.MapRoad
+import app.opaq.core.PathMap
+import app.opaq.core.PlaceAlerts
 import app.opaq.core.HistoryPoint
-import app.opaq.core.MotionPolicy
 import app.opaq.core.HistorySegment
 import app.opaq.core.LocationHistory
 import app.opaq.core.Prediction
-import app.opaq.core.RoadSnap
 import app.opaq.core.Roads
 import app.opaq.core.Track
 import app.opaq.core.model.Activity
@@ -44,18 +45,23 @@ import app.opaq.core.model.MemberLocation
 import app.opaq.core.model.Place
 import app.opaq.core.model.Precision
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.ln
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.unit.DpOffset
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -94,6 +100,8 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.MultiLineString
+import org.maplibre.spatialk.geojson.MultiPolygon
+import org.maplibre.spatialk.geojson.Polygon
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 
@@ -128,10 +136,11 @@ private const val STREET_ZOOM = 15.5
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
-/** OpenFreeMap's dark style, for people who turn on Settings → Display → Dark map. */
-private const val DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
-
-private fun mapStyle(dark: Boolean): BaseStyle = BaseStyle.Uri(if (dark) DARK_STYLE_URL else STYLE_URL)
+/**
+ * OpenFreeMap's Liberty style, light or dark: the dark map is the same style recoloured in place
+ * ([rememberNightPaint]), so it can fade between the two without reloading.
+ */
+private val MapStyle: BaseStyle = BaseStyle.Uri(STYLE_URL)
 
 /** Text the map must show for OpenFreeMap / OpenMapTiles / OpenStreetMap data. */
 const val MAP_ATTRIBUTION = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
@@ -154,14 +163,15 @@ private object LastCamera {
  * - It opens at city level around you, and [focus] glides the camera to a point (yourself for the
  *   recenter button, or a person you tapped).
  * - A person's dot shows their profile photo if they have one, otherwise their initial.
- * - Each face stands on a white pointer whose tip is the person's spot. People whose dots would
- *   overlap are stacked in a ring above a shared pointer: two side by side, three in a triangle,
- *   four in a square ([Grouping], [stackSlot]), with one pointer per area they're in. Faces glide
- *   into and out of a stack as you zoom (#146). They're drawn over the map in Compose
- *   ([PeopleOverlay]), not as map symbols, so they never fade or swap order while zooming.
- * - Tapping a person's dot calls [onPersonClick] with their id. Tapping a stack calls
- *   [onGroupClick] with everyone in it and the area its faces cover on screen, after moving the map
- *   if needed so a list can pop up above them, clear of the controls at the top.
+ * - Each face stands on a white pointer whose tip is the person's spot. People whose pins would
+ *   overlap form a group (#146): their faces packed on one white backdrop, each on the side of the
+ *   group where they really are and sized by how recently they moved, above one pointer whose tip
+ *   is the group's middle ([PinArranger]). Faces glide, grow and shrink between their own pins and
+ *   their group as you zoom, and the backdrop morphs with them ([PeopleAnimator]). They're drawn
+ *   over the map in Compose ([PeopleLayer]), not as map symbols, so they never fade or swap order.
+ * - Tapping someone on their own calls [onPersonClick] with their id. Tapping a group (a face,
+ *   the backdrop or the pointer) calls [onGroupClick] with everyone in it and the area its faces cover on screen,
+ *   after moving the map if needed so a list can pop up above them, clear of the controls at the top.
  * - Moving people travel smoothly between updates, along the roads on screen ([rememberMovingMarkers]).
  * - [bottomInset] keeps centred points above the people sheet, [endInset] clear of the side panel in landscape.
  * - [places] (alert areas, #151) are drawn as faint circles, true to scale, under the people.
@@ -188,21 +198,21 @@ fun MapPane(
     val shown = rememberMovingMarkers(markers, roads)
     // People whose dots would overlap at this zoom, regrouped every half zoom level (#146). You come
     // first, then people online, so your face is in front and your group doesn't move as others pass.
+    // Each group's faces are packed round its middle, each on its own side of it and sized by how
+    // recently they moved ([PinArranger]); the layer drawing them glides everything between layouts.
     var groupZoom by remember { mutableStateOf(CITY_ZOOM) }
-    val groups = remember(shown, groupZoom) {
-        val ordered = shown.sortedWith(compareBy({ it.kind.ordinal }, { it.id }))
-        Grouping.group(ordered.map { it.lat to it.lon }, groupZoom).map { g -> g.map { ordered[it] } }
-    }
-    // Each face glides into its place in a stack, and back out, rather than jumping.
-    var zoom by remember { mutableStateOf(CITY_ZOOM) }
-    val faces = rememberStackedFaces(groups, zoom)
+    val arranger = remember { PinArranger() }
+    val groups = remember(shown, groupZoom) { arranger.arrange(shown, groupZoom, epochMillis() / 1000.0) }
     // One picture per person: their photo or initial inside their status ring, dimmed when offline.
     val measurer = rememberTextMeasurer()
     val ringColors = Format.Ring.entries.associateWith { ringColor(it) }
+    // The white round people's faces, groups and pointers stood out too much on the dark map:
+    // there it's a light slate, clearly seen against the map without glaring.
+    val pinBackdrop by androidx.compose.animation.animateColorAsState(if (darkMap) PinBackdropNight else Color.White, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "pin backdrop")
     val faceIcons = remember(shown.map(::faceKey).toSet(), ringColors) {
         shown.distinctBy { it.id }.map { m ->
             val offline = m.kind == MapMarker.Kind.OFFLINE
-            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer)
+            faceKey(m) to FacePainter(GroupFace(if (offline) Color(0xFF9E9E9E) else hexColor(m.color), m.initial, m.photo?.let { PhotoCache.get(it) }, offline, ringColors.getValue(m.ring)), measurer) { pinBackdrop }
         }
     }
     val placesGeo = remember(places) { placesToGeoJson(places) }
@@ -220,33 +230,27 @@ fun MapPane(
             callbacks {
                 click {
                     onEvent { e ->
-                        val hit = mapRef[0]?.let { state -> hits.at(e.screenOffset) { lat, lon -> state.screenLocationFromPosition(Position(lon, lat)) } }
-                        when {
-                            hit == null -> ClickResult.Pass
-                            hit.group != null -> {
-                                // The area all the stack's faces cover, so a list can point above the top one.
-                                val spot = mapRef[0]?.screenLocationFromPosition(Position(hit.lon, hit.lat))
-                                val centres = hits.targets.filter { it.group == hit.group && it.lat == hit.lat && it.lon == hit.lon }.map { it.centre }.ifEmpty { listOf(hit.centre) }
-                                val r = FACE_DP / 2
-                                val faces = if (spot == null) {
-                                    DpRect(e.screenOffset.x - r.dp, e.screenOffset.y - r.dp, e.screenOffset.x + r.dp, e.screenOffset.y + r.dp)
-                                } else {
-                                    DpRect(
-                                        spot.x + (centres.minOf { it.x } - r).dp, spot.y + (centres.minOf { it.y } - r).dp,
-                                        spot.x + (centres.maxOf { it.x } + r).dp, spot.y + (centres.maxOf { it.y } + r).dp,
-                                    )
-                                }
-                                stackTap[0]?.invoke(hit.group, faces) ?: onGroup(hit.group, faces)
+                        // A face picks its person, in a group too; the backdrop or pointer of a
+                        // group (between faces) lists who's in it.
+                        when (val hit = hits.at(e.screenOffset)) {
+                            null -> ClickResult.Pass
+                            is FaceHits.Hit.Person -> { onPerson(hit.id); ClickResult.Consume }
+                            is FaceHits.Hit.Group -> {
+                                stackTap[0]?.invoke(hit.ids, hit.faces) ?: onGroup(hit.ids, hit.faces)
                                 ClickResult.Consume
                             }
-                            else -> { onPerson(hit.id); ClickResult.Consume }
                         }
                     }
                 }
             }
         }
     }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    // Place names: the accent on a white outline, or white on a dark outline on the dark map,
+    // where blue text on navy is hard to read.
+    val placeText = mapColor(darkMap, Palette.Ultramarine, Color.White)
+    val placeHalo = mapColor(darkMap, Color.White, NightHalo)
+    val placeHaloWidth by androidx.compose.animation.core.animateFloatAsState(if (darkMap) 2f else 1.5f, androidx.compose.animation.core.tween(MAP_FADE_MILLIS), label = "place outline")
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val rough = rememberGeoJsonSource(GeoJsonData.JsonString(roughGeo))
         FillLayer(id = "rough-fill", source = rough, color = feature["color"].convertToColor(), opacity = const(0.10f))
         LineLayer(
@@ -267,19 +271,17 @@ fun MapPane(
             textField = format(span(feature["name"].asString())),
             textFont = const(listOf("Noto Sans Bold")),
             textSize = const(12.sp),
-            textColor = const(Palette.Ultramarine),
-            textHaloColor = const(Color.White),
-            textHaloWidth = const(1.5.dp),
+            textColor = const(placeText),
+            textHaloColor = const(placeHalo),
+            textHaloWidth = const(placeHaloWidth.dp),
         )
     }
     mapRef[0] = mapState
+    val nightCover = rememberNightPaint(mapState, darkMap)
 
     // Regroup every half zoom level, as the map zooms.
     LaunchedEffect(mapState) {
-        snapshotFlow { mapState.cameraPosition.zoom }.collect {
-            zoom = it
-            groupZoom = floor(it * 2) / 2
-        }
+        snapshotFlow { floor(mapState.cameraPosition.zoom * 2) / 2 }.collect { groupZoom = it }
     }
 
     // Where to aim the camera so [lat], [lon] shows in the middle of the map above the people sheet
@@ -381,18 +383,41 @@ fun MapPane(
             uiOptions = remember { overlayMapUiOptions() },
             overlay = {
                 WorldEdges(darkMap, mapState.cameraPosition.center.longitude, boxWidth, boxHeight)
-                PeopleOverlay(groups, faces, faceIcons.toMap(), ::faceKey, zoom, hits)
+                PinLabels(groups)
             },
+        )
+        NightCover(nightCover)
+        // MapLibre puts a point that's off screen at the screen's edge, so people far off to one side
+        // were drawn stuck to it while panning. They're placed from the camera's own centre instead.
+        // Drawn over the map in one canvas that follows the camera every frame, rather than as map
+        // symbols (which faded and swapped order while zooming) or one placed piece per group.
+        PeopleLayer(
+            groups = groups,
+            painters = faceIcons.toMap(),
+            keyOf = ::faceKey,
+            camera = { mapState.cameraPosition },
+            world = { (512.0 * kotlin.math.exp(mapState.cameraPosition.zoom * ln(2.0))).toFloat() },
+            project = { m, anchor -> FlatProjection.at(mapState.cameraPosition, boxWidth, boxHeight, m, anchor) ?: runCatching { mapState.screenLocationFromPosition(Position(m.lon, m.lat)) }.getOrNull() },
+            hits = hits,
+            modifier = Modifier.fillMaxSize(),
+            backdrop = { pinBackdrop },
         )
     }
 }
 
 /**
  * The map on the place alert screen (#151). Move and zoom it freely; a tap puts the place there
- * ([onPick]). The area is drawn true to scale round [lat], [lon].
+ * ([onPick]). The area is drawn true to scale round [lat], [lon]. Changing [jump] means [lat], [lon]
+ * may be off screen (someone was picked from the row under the map): the map moves there and the
+ * area goes straight to it, rather than gliding across.
+ *
+ * The map opens on the area and follows its [radius] until you move it yourself; after that it
+ * only zooms out, when the area outgrows it. [frame] is the width the area is framed for: the
+ * map's own place on the page, not its size right now, which starts at nothing as it slides in
+ * (framing for that zoomed out to half a continent) and changes as it grows to full screen.
  */
 @Composable
-fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier) {
+fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, frame: Dp, onPick: (lat: Double, lon: Double) -> Unit, modifier: Modifier = Modifier, jump: Int = 0, placed: Boolean = true) {
     val pick by rememberUpdatedState(onPick)
     val interactions = remember {
         MapInteractions(MapInteractions.Standard) {
@@ -421,13 +446,15 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
     val ripple = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val picked = remember { doubleArrayOf(lat, lon) }
+    val jumped = remember { intArrayOf(jump) }
     SideEffect {
         if (picked[0] != lat || picked[1] != lon) {
             picked[0] = lat; picked[1] = lon
             val to = micro(lat, lon)
             // Launched (not a LaunchedEffect restart, which would stop the glide first) so the new
-            // glide starts at the current speed.
-            scope.launch { shown.animateTo(to, glideSpring) }
+            // glide starts at the current speed. A jump goes straight there: the map is moving too.
+            if (jump != jumped[0]) scope.launch { shown.snapTo(to) }
+            else scope.launch { shown.animateTo(to, glideSpring) }
             scope.launch { ripple.snapTo(0f); ripple.animateTo(1f, tween(700, easing = LinearOutSlowInEasing)) }
         }
     }
@@ -436,7 +463,9 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
     val shownLon = origin[1] + shown.value.x / 1e6
     val r = ripple.value
     val pop = kotlin.math.sin(PI * r).toFloat()
-    val area = placesToGeoJson(listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())))
+    // Before there's a place, nothing is drawn.
+    val drawnAt = if (placed) 1f else 0f
+    val area = placesToGeoJson(if (placed) listOf(Place("", "", shownLat, shownLon, drawnRadius.toDouble())) else emptyList())
     val spot = buildJsonObject {
         put("type", "Point")
         putJsonArray("coordinates") { add(shownLon); add(shownLat) }
@@ -445,7 +474,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
         put("type", "Point")
         putJsonArray("coordinates") { add(lon); add(lat) }
     }.toString()
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val areaSource = rememberGeoJsonSource(GeoJsonData.JsonString(area))
         FillLayer(id = "pick-fill", source = areaSource, color = const(Palette.Ultramarine), opacity = const(0.15f))
         LineLayer(id = "pick-edge", source = areaSource, color = const(Palette.Ultramarine), width = const(2.dp))
@@ -455,7 +484,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             source = rememberGeoJsonSource(GeoJsonData.JsonString(tapped)),
             radius = const((6f + 30f * r).dp),
             color = const(Palette.Ultramarine),
-            opacity = const(0.3f * (1f - r)),
+            opacity = const(0.3f * (1f - r) * drawnAt),
         )
         CircleLayer(
             id = "pick-spot",
@@ -464,15 +493,34 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             color = const(Palette.Ultramarine),
             strokeColor = const(Color.White),
             strokeWidth = const(2.dp),
+            opacity = const(drawnAt),
+            strokeOpacity = const(drawnAt),
         )
     }
+    val nightCover = rememberNightPaint(mapState, darkMap)
     BoxWithConstraints(modifier) {
-        val widthDp = maxWidth.value.toDouble()
-        LaunchedEffect(mapState) {
-            // Open on the place, with the area about a third of the map's width across.
-            val metersPerDp = radius * 2 / (widthDp / 3)
-            val zoom = kotlin.math.log2(40_075_016.686 * cos(lat * PI / 180) / (512.0 * metersPerDp)).coerceIn(2.0, 18.0)
-            mapState.setCameraPosition(CameraPosition(center = Position(lon, lat), zoom = zoom))
+        // Where the map was last put by the code below, to tell whether someone has moved it since.
+        val framed = remember { arrayOfNulls<CameraPosition>(1) }
+        fun frameArea() {
+            val to = CameraPosition(center = Position(lon, lat), zoom = PlaceAlerts.zoomFor(lat, radius, frame.value / 3.0))
+            framed[0] = to
+            mapState.setCameraPosition(to)
+        }
+        // Opens on the place, then keeps the area in view as its radius changes.
+        LaunchedEffect(mapState, radius, placed) {
+            if (!placed) return@LaunchedEffect
+            val last = framed[0]
+            val now = mapState.cameraPosition
+            val untouched = last == null ||
+                (abs(now.zoom - last.zoom) < 0.01 && abs(now.center.latitude - last.center.latitude) < 1e-5 && abs(now.center.longitude - last.center.longitude) < 1e-5)
+            if (untouched || now.zoom > PlaceAlerts.zoomFor(lat, radius, frame.value * 0.9)) frameArea()
+        }
+        LaunchedEffect(jump) {
+            if (jump == jumped[0]) return@LaunchedEffect
+            jumped[0] = jump
+            val zoom = PlaceAlerts.zoomFor(lat, radius, frame.value / 3.0)
+            mapState.animateCamera(CameraUpdate(center = Position(lon, lat), zoom = zoom))
+            framed[0] = CameraPosition(center = Position(lon, lat), zoom = zoom)
         }
         MaplibreMap(
             modifier = Modifier.fillMaxSize(),
@@ -483,6 +531,7 @@ fun PlacePickerMap(lat: Double, lon: Double, radius: Double, darkMap: Boolean, o
             uiOptions = remember { overlayMapUiOptions() },
             overlay = {},
         )
+        NightCover(nightCover)
     }
 }
 
@@ -615,86 +664,6 @@ internal fun faceKey(m: MapMarker): String = "${m.id}:${m.kind.ordinal}:${m.ring
 
 
 
-/**
- * A face as drawn: at its person's own spot, shifted by ([dx], [dy]) dp, its drawing order, its
- * stack's people, and whether it's the one the stack's pointer stands on ([anchor]).
- */
-internal data class StackedFace(val marker: MapMarker, val dx: Double, val dy: Double, val order: Int, val ids: String?, val anchor: Boolean = false)
-
-/**
- * Where a face belongs: [anchor]'s spot plus ([sx], [sy]) dp, in place [ring] round its stack.
- * Someone on their own is their own anchor.
- */
-private data class Slot(val anchor: String, val sx: Double, val sy: Double, val order: Int, val ids: String?, val ring: Int = 0)
-
-/** How long a face takes to glide into or out of a stack. */
-private const val STACK_MILLIS = 400.0
-
-private fun slots(groups: List<List<MapMarker>>, zoom: Double, previous: Map<String, Slot>): Map<String, Slot> = buildMap {
-    val world = 512.0 * kotlin.math.exp(zoom * ln(2.0))
-    groups.forEach { g ->
-        val ids = if (g.size > 1) g.joinToString(",") { it.id } else null
-        // Raised so the faces rest on their pointer, whose tip is the spot.
-        val lift = stackLift(g.size)
-        val places = ringPlaces(g, ids, world, previous)
-        g.forEachIndexed { i, m ->
-            val k = places[i]
-            val (sx, sy) = stackSlot(k, g.size)
-            put(m.id, Slot(g.first().id, sx, sy - lift, g.size - k, ids, k))
-        }
-    }
-}
-
-/**
- * Which place round the ring each person in stack [g] takes: the one on the side of the stack
- * nearest where they really are, so someone to the west sits on the left and pointers fanning out
- * to different places never cross. (The arrangement with the shortest total distance from faces
- * to spots never has two pointers crossing.) The arrangement already shown is kept unless a new
- * one is clearly better, so faces don't swap back and forth as people move a little.
- */
-private fun ringPlaces(g: List<MapMarker>, ids: String?, world: Double, previous: Map<String, Slot>): IntArray {
-    val n = g.size
-    if (n < 2) return IntArray(n)
-    val pts = g.map { mercatorOf(it.lat, it.lon) }
-    val cx = pts.sumOf { it.first } / n
-    val cy = pts.sumOf { it.second } / n
-    val rel = pts.map { (x, y) -> (x - cx) * world to (y - cy) * world }
-    val ring = (0 until n).map { stackSlot(it, n) }
-    fun cost(a: IntArray) = (0 until n).sumOf { i -> kotlin.math.hypot(ring[a[i]].first - rel[i].first, ring[a[i]].second - rel[i].second) }
-    var best = IntArray(n) { it }
-    var bestCost = cost(best)
-    if (n <= 6) {
-        // Every arrangement: at most 720.
-        val a = IntArray(n) { it }
-        fun permute(k: Int) {
-            if (k == n) { val c = cost(a); if (c < bestCost - 1e-6) { bestCost = c; best = a.copyOf() }; return }
-            for (j in k until n) {
-                a[k] = a[j].also { a[j] = a[k] }
-                permute(k + 1)
-                a[k] = a[j].also { a[j] = a[k] }
-            }
-        }
-        permute(0)
-    } else {
-        // Larger stacks: people in order of direction from the middle, matched to the ring's places
-        // in the same order, at whichever turn fits best.
-        val byAngle = (0 until n).sortedBy { kotlin.math.atan2(rel[it].second, rel[it].first) }
-        val placesByAngle = (0 until n).sortedBy { kotlin.math.atan2(ring[it].second, ring[it].first) }
-        for (turn in 0 until n) {
-            val a = IntArray(n)
-            byAngle.forEachIndexed { k, person -> a[person] = placesByAngle[(k + turn) % n] }
-            val c = cost(a)
-            if (c < bestCost - 1e-6) { bestCost = c; best = a }
-        }
-    }
-    val shown = g.map { previous[it.id] }
-    if (shown.all { it != null && it.ids == ids } && shown.map { it!!.ring }.toSet().size == n) {
-        val kept = IntArray(n) { shown[it]!!.ring }
-        if (cost(kept) <= bestCost * 1.15 + 3.0) return kept
-    }
-    return best
-}
-
 /** Web Mercator, as a fraction of the world across and down. */
 internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
     val phi = lat.coerceIn(-85.0511, 85.0511) * PI / 180.0
@@ -702,79 +671,34 @@ internal fun mercatorOf(lat: Double, lon: Double): Pair<Double, Double> {
 }
 
 /**
- * The faces as they should be drawn right now (#146).
- *
- * Every face stays at its own person's spot on the map, and a stack is made by shifting the
- * picture (`icon-offset`) to the stack's centre and round its circle. Moving the point itself by
- * more than a couple of pixels between redraws makes MapLibre treat it as a new symbol and fade it
- * in from transparent, which flashed. When someone joins or leaves a stack, the shift glides from
- * the old slot to the new one over [STACK_MILLIS]. Both slots are worked out at the current
- * [zoom], so a glide stays right while the map zooms.
- */
-@Composable
-private fun rememberStackedFaces(groups: List<List<MapMarker>>, zoom: Double): List<StackedFace> {
-    val clock = remember { kotlin.time.TimeSource.Monotonic.markNow() }
-    val current = remember { HashMap<String, Slot>() }
-    val glides = remember { HashMap<String, Pair<Slot, Double>>() }
-    var now by remember { mutableStateOf(0.0) }
-    val targets = remember(groups) { slots(groups, zoom, HashMap(current)) }
-    val byId = remember(groups) { groups.flatten().associateBy { it.id } }
-    // A changed slot starts a glide from the old one.
-    val start = clock.elapsedNow().inWholeMilliseconds.toDouble()
-    targets.forEach { (id, slot) ->
-        val was = current[id]
-        if (was != null && (was.anchor != slot.anchor || was.sx != slot.sx || was.sy != slot.sy)) glides[id] = was to start
-        current[id] = slot
-    }
-    current.keys.retainAll(targets.keys)
-    glides.keys.retainAll(targets.keys)
-    if (glides.isNotEmpty()) {
-        LaunchedEffect(glides.keys.toSet()) {
-            while (glides.isNotEmpty()) withFrameMillis { now = clock.elapsedNow().inWholeMilliseconds.toDouble() }
-        }
-    }
-    val world = 512.0 * kotlin.math.exp(zoom * ln(2.0))
-    fun offset(m: MapMarker, slot: Slot): Pair<Double, Double> {
-        val anchor = byId[slot.anchor] ?: m
-        val (ax, ay) = mercatorOf(anchor.lat, anchor.lon)
-        val (ox, oy) = mercatorOf(m.lat, m.lon)
-        return (ax - ox) * world + slot.sx to (ay - oy) * world + slot.sy
-    }
-    val t = maxOf(now, start)
-    return groups.flatten().map { m ->
-        val slot = targets.getValue(m.id)
-        val (tx, ty) = offset(m, slot)
-        val glide = glides[m.id]
-        var f = glide?.let { ((t - it.second) / STACK_MILLIS).coerceIn(0.0, 1.0) } ?: 1.0
-        // A glide across more than a stack's width (the camera jumped, or the circle changed) isn't
-        // a glide: go straight there.
-        if (glide != null && f < 1.0) {
-            val (fx, fy) = offset(m, glide.first)
-            if (!fx.isFinite() || !fy.isFinite() || kotlin.math.hypot(tx - fx, ty - fy) > 150.0) f = 1.0
-        }
-        if (f >= 1.0) {
-            glides.remove(m.id)
-            StackedFace(m, tx, ty, slot.order, slot.ids, slot.anchor == m.id)
-        } else {
-            val (fx, fy) = offset(m, glide!!.first)
-            val e = 1 - (1 - f) * (1 - f) * (1 - f) // ease out
-            StackedFace(m, fx + (tx - fx) * e, fy + (ty - fy) * e, slot.order, slot.ids, slot.anchor == m.id)
-        }
-    }
-}
-
-/**
  * A day of someone's history: the path coloured by activity (driving, walking) and a
  * dot where they stayed put. Frames the whole day, or [focus] (one tapped stretch) when set.
  *
- * The path is lined up with roads it runs close to ([RoadSnap]), using the roads in the map tiles
- * already on screen, so it's redone whenever the map stops moving. Nothing is sent anywhere.
+ * The path is cleaned of GPS jumps, lined up with roads it runs close to and smoothed
+ * ([HistoryPath]), using the roads and water in the map tiles already on screen, so it's redone
+ * whenever the map stops moving. Where few updates came through (weak signal), the stretch between
+ * is drawn in yellow as an estimate, along the roads when they join it up, and left out when the
+ * only way would be straight across water. Nothing is sent anywhere.
  */
 @Composable
 fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus: List<HistoryPoint>?, modifier: Modifier = Modifier, darkMap: Boolean = false, animate: Boolean = true, showStops: Boolean = true) {
-    var lines by remember(segments) { mutableStateOf(historyLines(segments, emptyList())) }
+    // The roads and water on screen, and the lines drawn from them. Both are worked out off the
+    // main thread, one at a time: a new day, reload or view cancels the drawing in progress (#271).
+    var pathMap by remember { mutableStateOf(PathMap.EMPTY) }
+    var lines by remember { mutableStateOf(NO_FEATURES) }
+    var linesFrom by remember { mutableStateOf<Long?>(null) }
+    // A cancelled drawing only stops at the next stretch, so the one replacing it waits for that:
+    // otherwise several run side by side while someone keeps zooming, each with its own roads.
+    val drawing = remember { Mutex() }
+    LaunchedEffect(segments, pathMap) {
+        // Another day: take the old one's path away now rather than leave it up while this one is drawn.
+        val from = segments.firstOrNull()?.start
+        if (from != linesFrom) lines = NO_FEATURES
+        lines = drawing.withLock { withContext(Dispatchers.Default) { historyLines(segments, pathMap) } }
+        linesFrom = from
+    }
     val stops = remember(segments, showStops) { if (showStops) historyStops(segments) else historyStops(emptyList()) }
-    val mapState = rememberMapState(baseStyle = mapStyle(darkMap)) {
+    val mapState = rememberMapState(baseStyle = MapStyle) {
         val lineSource = rememberGeoJsonSource(GeoJsonData.JsonString(lines))
         val stopSource = rememberGeoJsonSource(GeoJsonData.JsonString(stops))
         LineLayer(
@@ -792,8 +716,13 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
             strokeWidth = const(2.dp),
         )
     }
-    LaunchedEffect(mapState, points, focus) {
-        val frame = focus?.takeIf { it.isNotEmpty() } ?: points
+    val nightCover = rememberNightPaint(mapState, darkMap)
+    // Framed when the day (its first point) or the tapped stretch changes, not on every reload as
+    // updates come in: that pulled the map back while someone was looking round it, and each move
+    // started the roads and the drawing all over again (#271).
+    val latestPoints by rememberUpdatedState(points)
+    LaunchedEffect(mapState, points.firstOrNull()?.t, focus) {
+        val frame = focus?.takeIf { it.isNotEmpty() } ?: latestPoints
         if (frame.isEmpty()) return@LaunchedEffect
         val minLat = frame.minOf { it.lat }; val maxLat = frame.maxOf { it.lat }
         val minLon = frame.minOf { it.lon }; val maxLon = frame.maxOf { it.lon }
@@ -807,21 +736,23 @@ fun HistoryMap(points: List<HistoryPoint>, segments: List<HistorySegment>, focus
     }
     BoxWithConstraints(modifier) {
         val view = DpRect(0.dp, 0.dp, maxWidth, maxHeight)
-        LaunchedEffect(mapState, segments) {
+        LaunchedEffect(mapState) {
             snapshotFlow { mapState.isCameraMoving }.collectLatest { moving ->
                 if (moving) return@collectLatest
                 // Tiles for a new view arrive over a second or two, so look again as they do.
                 var seen = -1
                 for (wait in listOf(300L, 900L, 2000L)) {
                     delay(wait)
-                    val roads = runCatching { visibleRoads(mapState.queryRenderedFeatures(view)) }.getOrDefault(emptyList())
-                    if (roads.size == seen) continue
-                    seen = roads.size
-                    lines = withContext(Dispatchers.Default) { historyLines(segments, roads) }
+                    val map = runCatching { visiblePathMap(mapState.queryRenderedFeatures(view)) }.getOrDefault(PathMap.EMPTY)
+                    val count = map.roads.size + map.water.size
+                    if (count == seen) continue
+                    seen = count
+                    pathMap = map
                 }
             }
         }
         MaplibreMap(modifier = Modifier.fillMaxSize(), state = mapState, cameraConstraints = worldFills(maxHeight), interactions = Interactions, uiOptions = remember { overlayMapUiOptions() }, overlay = {})
+        NightCover(nightCover)
     }
 }
 
@@ -839,80 +770,109 @@ private fun worldFills(height: Dp): CameraConstraints = remember(height) {
 /** Road classes in OpenMapTiles' transportation layer that people travel along (not rail or ferries). */
 private val ROAD_CLASSES = setOf("motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path", "busway")
 
-/** How close a recorded point must be to a road to be drawn on it. Walkers leave roads more, so less. */
-private fun snapMeters(activity: Activity) = if (activity == Activity.WALKING) 12.0 else 25.0
+/** Roads cars don't use (footpaths, cycleways) and roads walkers don't (motorways). */
+private val NOT_DRIVABLE = setOf("path")
+private val NOT_WALKABLE = setOf("motorway")
+
+/** Water classes in OpenMapTiles' water layer (areas, not the waterway lines). */
+private val WATER_CLASSES = setOf("ocean", "lake", "river", "pond", "dock")
+
+/** Drawn over a stretch where few updates came through, so the way taken is an estimate. */
+internal const val ESTIMATE_COLOR_HEX = "#F2B705"
+
+private typealias MapFeature = org.maplibre.spatialk.geojson.Feature<org.maplibre.spatialk.geojson.Geometry, kotlinx.serialization.json.JsonObject?>
+
+private fun lineParts(f: MapFeature): List<List<Position>> = when (val g = f.geometry) {
+    is LineString -> listOf(g.coordinates)
+    is MultiLineString -> g.coordinates
+    else -> emptyList()
+}
 
 /** The roads among the features drawn on the map, once each (a road is drawn by several layers). */
-private fun visibleRoads(features: List<org.maplibre.spatialk.geojson.Feature<org.maplibre.spatialk.geojson.Geometry, kotlinx.serialization.json.JsonObject?>>): List<List<GeoPoint>> {
+private fun visibleRoads(features: List<MapFeature>): List<List<GeoPoint>> = roadsOf(features).map { it.second }
+
+private fun roadsOf(features: List<MapFeature>): List<Pair<String, List<GeoPoint>>> {
     val seen = HashSet<String>()
-    val roads = ArrayList<List<GeoPoint>>()
+    val roads = ArrayList<Pair<String, List<GeoPoint>>>()
     for (f in features) {
-        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content
+        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content ?: continue
         if (cls !in ROAD_CLASSES) continue
-        val parts: List<List<Position>> = when (val g = f.geometry) {
-            is LineString -> listOf(g.coordinates)
-            is MultiLineString -> g.coordinates
-            else -> continue
-        }
-        for (part in parts) {
+        for (part in lineParts(f)) {
             if (part.size < 2) continue
             val a = part.first(); val b = part.last()
-            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${part.size}")) roads += part.map { GeoPoint(it.latitude, it.longitude) }
+            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${part.size}")) roads += cls to part.map { GeoPoint(it.latitude, it.longitude) }
         }
     }
     return roads
 }
 
-private fun historyLines(segments: List<HistorySegment>, roads: List<List<GeoPoint>>): String = buildJsonObject {
-    put("type", "FeatureCollection")
-    putJsonArray("features") {
-        segments.forEachIndexed { i, seg ->
-            if (!LocationHistory.moving(seg.activity)) return@forEachIndexed
-            // Start from where the previous stretch ended, so the path has no gaps, unless that was
-            // a pause or long ago (#156): then there's no knowing the way taken, so draw none.
-            val before = segments.getOrNull(i - 1)?.takeIf { !it.paused }?.points?.lastOrNull()
-            val points = listOfNotNull(before) + seg.points
-            // A gap in the recording (phone off, no signal) splits the line rather than drawing a
-            // straight one across it, which could run through water or buildings.
-            historyPieces(points).forEach { piece ->
-                val recorded = piece.map { GeoPoint(it.lat, it.lon) }
-                if (recorded.size < 2) return@forEach
-                val snapped = RoadSnap.snap(recorded, roads, snapMeters(seg.activity))
-                // Still leave from the dot of the stop before, which is drawn where it was recorded.
-                val fromStop = piece.first() === before && segments.getOrNull(i - 1)?.let { !LocationHistory.moving(it.activity) } == true
-                val path = if (fromStop && snapped.first() != recorded.first()) listOf(recorded.first()) + snapped else snapped
+/** Roads (and who can use them) and water areas drawn on the map, for [HistoryPath]. */
+private fun visiblePathMap(features: List<MapFeature>): PathMap {
+    val roads = roadsOf(features).map { (cls, points) -> MapRoad(points, walkable = cls !in NOT_WALKABLE, drivable = cls !in NOT_DRIVABLE) }
+    val seen = HashSet<String>()
+    val water = ArrayList<List<List<GeoPoint>>>()
+    for (f in features) {
+        val cls = (f.properties?.get("class") as? JsonPrimitive)?.content ?: continue
+        if (cls !in WATER_CLASSES) continue
+        val polygons: List<List<List<Position>>> = when (val g = f.geometry) {
+            is Polygon -> listOf(g.coordinates)
+            is MultiPolygon -> g.coordinates
+            else -> continue
+        }
+        for (rings in polygons) {
+            val outer = rings.firstOrNull() ?: continue
+            if (outer.size < 3) continue
+            val a = outer.first(); val b = outer[outer.size / 2]
+            if (seen.add("${a.longitude},${a.latitude},${b.longitude},${b.latitude},${outer.size}")) {
+                water += rings.map { ring -> ring.map { GeoPoint(it.latitude, it.longitude) } }
+            }
+        }
+    }
+    return PathMap(roads, water)
+}
+
+private const val NO_FEATURES = """{"type":"FeatureCollection","features":[]}"""
+
+/**
+ * The drawn path as GeoJSON. Checks between stretches whether it's still wanted, so a drawing
+ * that a newer one replaces stops early rather than running on beside it (#271).
+ */
+private suspend fun historyLines(segments: List<HistorySegment>, map: PathMap): String {
+    val recorded = ArrayList<Pair<List<GeoPoint>, String>>()
+    val estimated = ArrayList<List<GeoPoint>>()
+    segments.forEachIndexed { i, seg ->
+        currentCoroutineContext().ensureActive()
+        if (!LocationHistory.moving(seg.activity)) return@forEachIndexed
+        // Start from where the previous stretch ended, so the path has no gaps, unless that was
+        // a pause (#156): then there's no knowing the way taken, so draw none. A long silence
+        // or a jump across water is left out or drawn as an estimate by HistoryPath.
+        val previous = segments.getOrNull(i - 1)
+        val before = previous?.takeIf { !it.paused }?.points?.lastOrNull()
+        // Still leave from the dot of the stop before, which is drawn where it was recorded.
+        val fromStop = before != null && !LocationHistory.moving(previous.activity)
+        HistoryPath.draw(listOfNotNull(before) + seg.points, seg.activity, map, pinFirst = fromStop).forEach { run ->
+            if (run.points.size < 2) return@forEach
+            if (run.kind == HistoryPath.Kind.ESTIMATED) estimated += run.points else recorded += run.points to activityColorHex(seg.activity)
+        }
+    }
+    currentCoroutineContext().ensureActive()
+    return buildJsonObject {
+        put("type", "FeatureCollection")
+        putJsonArray("features") {
+            // Estimates first, so the recorded path is drawn over them where they meet.
+            (estimated.map { it to ESTIMATE_COLOR_HEX } + recorded).forEach { (path, color) ->
                 addJsonObject {
                     put("type", "Feature")
                     putJsonObject("geometry") {
                         put("type", "LineString")
                         putJsonArray("coordinates") { path.forEach { p -> addJsonArray { add(p.lon); add(p.lat) } } }
                     }
-                    putJsonObject("properties") { put("color", activityColorHex(seg.activity)) }
+                    putJsonObject("properties") { put("color", color) }
                 }
             }
         }
-    }
-}.toString()
-
-/**
- * Splits recorded points where there's a gap no line should bridge (#156): over 3 minutes with
- * nothing recorded while moving, or a jump faster than any car.
- */
-internal fun historyPieces(points: List<HistoryPoint>): List<List<HistoryPoint>> {
-    val pieces = mutableListOf<MutableList<HistoryPoint>>()
-    points.forEach { p ->
-        val last = pieces.lastOrNull()?.lastOrNull()
-        val gap = last != null && run {
-            val dt = p.t - last.t
-            val meters = MotionPolicy.distanceMeters(last.lat, last.lon, p.lat, p.lon)
-            dt > HISTORY_GAP_SECONDS || (dt > 0 && meters / dt > app.opaq.core.HistorySegments.MAX_STEP_SPEED) || (dt <= 0 && meters > 500)
-        }
-        if (last == null || gap) pieces += mutableListOf(p) else pieces.last() += p
-    }
-    return pieces
+    }.toString()
 }
-
-private const val HISTORY_GAP_SECONDS = 180L
 
 private fun historyStops(segments: List<HistorySegment>): String = buildJsonObject {
     put("type", "FeatureCollection")
@@ -931,3 +891,23 @@ private fun historyStops(segments: List<HistorySegment>): String = buildJsonObje
         }
     }
 }.toString()
+
+/**
+ * Puts people on a flat map by their distance from the camera's centre, so someone off screen is
+ * placed where they really are rather than at the screen's edge, on the copy of the world nearest
+ * the centre ([Grouping.offsetFrom]). The centre is the middle of the map's [width] by [height],
+ * moved by the camera's padding, worked out rather than asked of the map, which can answer from a
+ * frame before or after this camera position and so make everyone shake a little. A tilted or
+ * turned map ([at] gives null) is left to the map's own projection.
+ */
+internal object FlatProjection {
+    fun at(cam: CameraPosition, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, m: MapMarker, anchor: MapMarker = m): DpOffset? {
+        if (cam.pitch != 0.0 || cam.bearing != 0.0) return null
+        val p = cam.padding
+        val ltr = androidx.compose.ui.unit.LayoutDirection.Ltr
+        val cx = (width + p.calculateLeftPadding(ltr) - p.calculateRightPadding(ltr)) / 2
+        val cy = (height + p.calculateTopPadding() - p.calculateBottomPadding()) / 2
+        val (dx, dy) = app.opaq.core.Grouping.offsetFrom(cam.center.latitude, cam.center.longitude, m.lat, m.lon, cam.zoom, anchor.lat, anchor.lon)
+        return DpOffset(cx + dx.dp, cy + dy.dp)
+    }
+}

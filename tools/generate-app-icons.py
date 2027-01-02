@@ -1,7 +1,7 @@
 """Generates Opaq's app icon resources from the brand pack's SVG geometry (OPAQ-brand-assets, Nov 2026).
 
 The A is a lock that is also a map pin: an arch and crossbar over an Indigo lock body, the whole
-bottom clipped to a softened V point, with a soft shadow under the point. Oversized A keeps the
+bottom clipped to a softened V point (no shadow under it). Oversized A keeps the
 straight-legged A that runs off the bottom of the icon.
 
 Run from the repo root: python3 tools/generate-app-icons.py .
@@ -28,7 +28,6 @@ PIN_ARCH = "M2 85 V38 C2 21 14 13 28 13 C42 13 54 21 54 38 V85 H44 V38 C44 23.5 
 PIN_BODY = rect(9, 40, 38, 45)
 PIN_BAR = rect(9, 38.5, 38, 3.5)
 KEYHOLE = circle(28, 50, 3.4) + " M26.5 52.5 L25 60 H31 L29.5 52.5 Z"
-SHADOW = ellipse(28, 84.6, 8, 1.6)
 # The small-size (favicon) lock-pin: bolder, no keyhole. For 32 px and below.
 SMALL_ARCH = "M2 85 V38 C2 20 14 12 28 12 C42 12 54 20 54 38 V85 H42 V38 C42 25 36 19 28 19 C20 19 14 25 14 38 V85 Z"
 SMALL_BODY = rect(11, 42, 34, 43)
@@ -42,15 +41,14 @@ def place(x, y, w, h, vb):
     s = min(w / vw, h / vh)
     return s, x + (w - vw * s) / 2 - vx * s, y + (h - vh * s) / 2 - vy * s
 
-def pin(fg, shadow):
-    return [("path", SHADOW, shadow, 0.22),
-            ("clip", PIN_CLIP, [("path", PIN_BODY, INDIGO, 1), ("path", PIN_ARCH, fg, 1), ("path", PIN_BAR, fg, 1)]),
+def pin(fg):
+    return [("clip", PIN_CLIP, [("path", PIN_BODY, INDIGO, 1), ("path", PIN_ARCH, fg, 1), ("path", PIN_BAR, fg, 1)]),
             ("path", KEYHOLE, INK if fg == INK else fg, 1)]
 
 # id, label, background, placement, layers. Layers: ("path", d, colour, alpha) or ("clip", d, [layers]).
 VARIANTS = [
-    ("white", "Dark on white", WHITE, place(18, 12, 64, 75, (-6, 7, 68, 80)), pin(INK, INK)),
-    ("twotone", "Two-tone", INK, place(18, 12, 64, 75, (-6, 7, 68, 80)), pin(WHITE, WHITE)),
+    ("white", "Dark on white", WHITE, place(18, 12, 64, 75, (-6, 7, 68, 80)), pin(INK)),
+    ("twotone", "Two-tone", INK, place(18, 12, 64, 75, (-6, 7, 68, 80)), pin(WHITE)),
     # The body runs off the bottom with the legs (the brand file stops it out of view, at 42 tall).
     ("oversized", "Oversized A", INDIGO, place(4, 14, 92, 92, (-6, 7.5, 68, 68)),
      [("path", rect(13, 40, 30, 50), INK, 1), ("path", OVER_A, WHITE, 1), ("path", rect(13, 38.5, 30, 3.5), WHITE, 1),

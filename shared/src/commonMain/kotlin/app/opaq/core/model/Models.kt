@@ -7,7 +7,6 @@ val DEFAULT_RELAYS = listOf(
     "wss://relay.primal.net",
     "wss://relay.snort.social",
     "wss://relay.coinos.io",
-    "wss://relay.angor.io",
 )
 
 /** One change to [DEFAULT_RELAYS] after release. */
@@ -32,6 +31,12 @@ val RELAY_DEFAULTS_CHANGES = listOf(
     // nostr.bitcoiner.social refuses a burst of updates from keys it doesn't know ("not in our web of trust"),
     // and every Opaq publisher key is new to it. relay.angor.io takes bursts and serves sealed DMs without sign-in.
     RelayDefaultsChange(add = listOf("wss://relay.angor.io"), remove = listOf("wss://nostr.bitcoiner.social")),
+    // relay.angor.io dropped the connection about 10 times an hour on an iPhone (177 times in 18 hours, often
+    // -1011 bad responses, against 32 to 63 for the others), and each reconnect costs battery.
+    RelayDefaultsChange(add = listOf("wss://relay.nos.social"), remove = listOf("wss://relay.angor.io")),
+    // relay.nos.social connected and served subscriptions but refused every update with a lasting refusal
+    // (an iPhone log, Dec 9 to 14: 40 times, held off 30 min each), so it carried nothing Opaq sent.
+    RelayDefaultsChange(remove = listOf("wss://relay.nos.social")),
 )
 
 /** [this] with any changes to the default relays made since it was saved. */
@@ -53,10 +58,25 @@ const val THEME_DARK = "dark"
 /** Dark, with a pure black background instead of Ink (OLED screens, night). */
 const val THEME_MIDNIGHT = "midnight"
 
+/** Values of [AppState.mapMode]: dark after sunset and light after sunrise (the default), or always light or dark. */
+const val MAP_AUTO = "auto"
+const val MAP_LIGHT = "light"
+const val MAP_DARK = "dark"
+
 /** Everything the app persists. Stored encrypted on the device. */
 @Serializable
 data class AppState(
     val identitySecretHex: String,
+    /**
+     * This phone's ML-KEM-768 private key, as its 64-byte seed (hex). Null where ML-KEM isn't
+     * available (iOS before 26) and until the engine first starts; made then, and kept in backups.
+     */
+    val kemSeedHex: String? = null,
+    /**
+     * Other people's ML-KEM-768 public keys (base64url) by identity public key, from their signed
+     * profiles and join requests. Sealed DMs to anyone listed here use the hybrid seal.
+     */
+    val kemKeys: Map<String, String> = emptyMap(),
     val myName: String = "",
     val relays: List<String> = DEFAULT_RELAYS,
     /** How many of [RELAY_DEFAULTS_CHANGES] this state has already been given. */
@@ -73,12 +93,23 @@ data class AppState(
     /** When the profile (name, color, photo) last changed or was last published, unix seconds. */
     val profileChangedAt: Long = 0,
     val profilePublishedAt: Long = 0,
+    /**
+     * When housekeeping last ran on this phone, unix seconds. A longer gap means this phone was off,
+     * and the admin doesn't count that time against members' silence ([Circle.lastHeard]).
+     */
+    val awakeAt: Long = 0,
     /** Profiles other members published to their circles. */
     val profiles: Map<String, MemberProfile> = emptyMap(),
     /** Show other people's profile photos; off shows everyone's initial avatar instead. */
     val showPhotos: Boolean = true,
-    /** Draw the map with the dark style. Off (the light map) unless turned on in Settings. */
+    /** The old "Dark map" switch, from before [mapMode]. Only read to carry its choice over: on becomes [MAP_DARK]. */
     val darkMap: Boolean = false,
+    /**
+     * The map's colours: [MAP_AUTO] (dark between sunset and sunrise where you are, worked out on
+     * this phone), [MAP_LIGHT] or [MAP_DARK]. Null until chosen: see [mapModeOrDefault]. A string,
+     * so a value from a newer version can't make saved state unreadable; anything unknown is [MAP_AUTO].
+     */
+    val mapMode: String? = null,
     /** The app's colours: [THEME_SYSTEM] (follow the phone), [THEME_LIGHT], [THEME_DARK] or [THEME_MIDNIGHT]. A string, so
      *  a value from a newer version can't make saved state unreadable; anything unknown follows the phone. */
     val themeMode: String = THEME_SYSTEM,
@@ -118,6 +149,11 @@ data class AppState(
     val historyKeyHex: String? = null,
     /** Keep a diagnostic log on this phone (#154). Events only; never sent unless exported. */
     val keepDiagnostics: Boolean = true,
+    /**
+     * iPhone only (#170): sleep while still, for battery. Off by default, because a sleeping phone
+     * records others' locations only about once an hour until it wakes.
+     */
+    val sleepWhileStill: Boolean = false,
     /** Alert areas drawn on this phone's map (#151). Never sent anywhere; included in backups. */
     val places: List<Place> = emptyList(),
     /** Who's inside each place right now, by place id, so a restart doesn't announce them again. */
@@ -137,6 +173,9 @@ data class MemberProfile(
     val updated: Long,
 )
 
+/** Everyone in a circle can invite people, unless their phone knows the circle's key was replaced. */
+fun Circle.canInvite(pubkey: String): Boolean = !stale && members.any { it.pubkey == pubkey }
+
 @Serializable
 data class Circle(
     val id: String,
@@ -145,8 +184,6 @@ data class Circle(
     val epoch: Int,
     val adminPubkey: String,
     val members: List<Member>,
-    /** Members the admin allowed to invite and approve people. Only the admin removes or rotates keys. */
-    val managers: List<String> = emptyList(),
     /** Previous key, accepted for a short overlap after a rotation. */
     val previousKeyHex: String? = null,
     val previousEpoch: Int? = null,
@@ -170,6 +207,13 @@ data class Circle(
     val oldControls: List<OldControl> = emptyList(),
     /** v2 admin: when a fresh key was last made (removal, weekly rotation, or creation). */
     val rotatedAt: Long = 0,
+    /**
+     * Admin: this epoch's key may have reached someone without the post-quantum (hybrid) seal: a
+     * member had no known ML-KEM key when a roster went out, or someone joined whose key we didn't
+     * know. Once everyone's key is known, the admin rotates, so the next epoch is quantum-safe.
+     * True for circles from before ML-KEM.
+     */
+    val classicalKeyOut: Boolean = true,
     /** v2 admin: when the last heartbeat for this epoch was published. */
     val heartbeatPublishedAt: Long = 0,
     /** v2 member: time of the newest valid admin heartbeat (or roster) for the current epoch. */
@@ -177,7 +221,7 @@ data class Circle(
     /** v2 member: the admin said this epoch is over, or a newer one exists. Publishing stops. */
     val stale: Boolean = false,
     val rosterRequestedAt: Long = 0,
-    /** v2 admin or manager: members who haven't confirmed the newest roster yet. */
+    /** v2, whoever sent the newest roster: members who haven't confirmed it yet. */
     val pendingAcks: List<PendingAck> = emptyList(),
     /** Who joined and left, and when; newest last. Kept on this phone only. */
     val history: List<MembershipEvent> = emptyList(),
@@ -194,6 +238,13 @@ data class Circle(
     val paused: Boolean = false,
     /** When a timed pause ends (unix seconds); 0 = until resumed by hand. */
     val pausedUntil: Long = 0,
+    /**
+     * When this phone last heard from each member (pubkey to unix seconds): a location update, a
+     * profile or a roster reply, by the time it was sent, never later than this phone's clock. The
+     * admin removes anyone silent for [app.opaq.core.Engine.OFFLINE_REMOVE_AFTER_SECONDS]. Kept on
+     * every phone, so a new admin starts with what it already knew.
+     */
+    val lastHeard: Map<String, Long> = emptyMap(),
 )
 
 @Serializable
@@ -302,6 +353,8 @@ data class JoinRequest(
     val receivedAt: Long,
     /** v2: the invite secret, so the approval can reach the joiner's invite inbox. */
     val secret: String? = null,
+    /** The joiner's ML-KEM-768 public key (base64url), from their signed request. */
+    val kem: String? = null,
 )
 
 /** Our join request was turned away. [reason] is a [app.opaq.core.protocol.JoinRefusedBody] reason. */
@@ -318,7 +371,7 @@ data class JoinRefusal(
         get() = when (reason) {
             "used" -> "This invite was already used. Ask for a new one."
             "expired" -> "This invite has expired."
-            "cancelled" -> "This invite was cancelled. Ask for a new one."
+            "cancelled" -> "This invite was canceled. Ask for a new one."
             "denied" -> "${inviterName.ifBlank { "The inviter" }} didn't let you in."
             else -> "${inviterName.ifBlank { "The inviter" }} couldn't let you in."
         }
@@ -374,6 +427,13 @@ data class MemberLocation(
     val status: String? = null,
     /** Set when the sender shares an approximate location; null means exact. */
     val precision: Precision? = null,
+    /**
+     * Set by a phone that has stopped sending updates while it stays still (iOS, #170): when it came
+     * to rest. Viewers show "here for 3 h" instead of treating the silence as the phone going offline
+     * after 45 minutes. A dead phone looks the same, so it shows offline after
+     * [Engine.RESTING_OFFLINE_AFTER_SECONDS] at the latest. Null on every other update.
+     */
+    val restingSince: Long? = null,
 ) {
     companion object {
         /**
@@ -435,3 +495,58 @@ data class LocationSample(
     val heading: Float?,
     val time: Long,
 )
+
+/** The map setting in effect: the one chosen, else dark for whoever had the old "Dark map" switch on, else automatic. */
+val AppState.mapModeOrDefault: String
+    get() = when (val chosen = mapMode ?: if (darkMap) MAP_DARK else MAP_AUTO) {
+        MAP_LIGHT, MAP_DARK -> chosen
+        else -> MAP_AUTO
+    }
+
+/**
+ * The circles this phone's location goes to: confirmed ("Start sharing") and not paused, and none at
+ * all while sharing with everyone is paused.
+ */
+fun AppState.sharingCircles(): List<Circle> = if (sharing) circles.filter { it.confirmed && !it.paused } else emptyList()
+
+/** How many other people see this phone's location, each counted once. [me] is this phone's public key. */
+fun AppState.sharingWithCount(me: String): Int =
+    sharingCircles().flatMap { c -> c.members.map { it.pubkey } }.toSet().count { it != me }
+
+/** What the sharing button on the map says, and what a tap on it does. Only [ON] is blue. */
+enum class SharingButton {
+    /** Sharing. A tap pauses everything. */
+    ON,
+
+    /** Everything is paused. A tap starts it again. */
+    PAUSED,
+
+    /** Every circle was paused one by one. A tap resumes them all. */
+    CIRCLES_PAUSED,
+
+    /** The circle on the map is paused, others aren't. A tap resumes it. */
+    THIS_CIRCLE_PAUSED,
+
+    /** The circle on the map was just joined and nothing is shared with it until "Start sharing". */
+    NOT_STARTED,
+
+    /** Sharing is on, but Opaq may not use location. A tap asks for it. */
+    NO_LOCATION,
+
+    /** Sharing is on, but the phone is stopping it (Android: the sharing notification is off). A tap fixes that. */
+    BLOCKED,
+}
+
+/** The sharing button while [shown] is on the map (null for Everyone). */
+fun AppState.sharingButton(shown: Circle?, hasLocation: Boolean, blocked: Boolean): SharingButton {
+    val started = circles.filter { it.confirmed }
+    return when {
+        !sharing -> SharingButton.PAUSED
+        started.isNotEmpty() && started.all { it.paused } -> SharingButton.CIRCLES_PAUSED
+        !hasLocation -> SharingButton.NO_LOCATION
+        blocked -> SharingButton.BLOCKED
+        shown != null && !shown.confirmed -> SharingButton.NOT_STARTED
+        shown != null && shown.paused -> SharingButton.THIS_CIRCLE_PAUSED
+        else -> SharingButton.ON
+    }
+}

@@ -23,8 +23,11 @@ import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.opaq.core.MotionPolicy
+import app.opaq.core.model.AppState
 import app.opaq.core.model.LocationSample
 import app.opaq.core.model.MemberLocation
+import app.opaq.core.model.sharingCircles
+import app.opaq.core.model.sharingWithCount
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -82,18 +85,18 @@ class LocationService : LifecycleService(), LocationListener {
         significantMotion = sensorManager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
         val app = OpaqApp.from(this)
         diag("Sharing service started. ${permissionSummary()}. ${powerSummary()}")
-        startInForeground(0)
+        startInForeground(sharingText(app.engine.state.value))
 
         lifecycleScope.launch {
             app.engine.state
-                .map { s -> Triple(s.sharing, s.circles.isEmpty(), app.sharingWithCount(s)) }
+                .map { s -> Triple(s.sharing, s.circles.isEmpty(), sharingText(s)) }
                 .distinctUntilChanged()
-                .collect { (sharing, noCircles, people) ->
+                .collect { (sharing, noCircles, text) ->
                     if (!sharing || noCircles) {
                         diag(if (noCircles) "Sharing service stopping: no circles" else "Sharing service stopping: sharing paused")
                         stopSelf()
                     } else {
-                        startInForeground(people.coerceAtLeast(0))
+                        startInForeground(text)
                     }
                 }
         }
@@ -291,28 +294,34 @@ class LocationService : LifecycleService(), LocationListener {
     private fun batteryPercent(): Int? =
         getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
 
-    private fun startInForeground(people: Int) {
+    private fun startInForeground(text: String) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(people), type)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(text), type)
         } catch (e: Throwable) {
             diag("Sharing service couldn't start in the foreground (${e::class.simpleName})")
             stopSelf()
         }
     }
 
-    private fun buildNotification(people: Int): Notification {
+    /** What the notification says: how many people see your location now, leaving out paused circles. */
+    private fun sharingText(s: AppState): String {
+        val people = s.sharingWithCount(OpaqApp.from(this).engine.myPubkey)
+        return when {
+            people == 1 -> "Sharing your location with 1 person"
+            people > 1 -> "Sharing your location with $people people"
+            s.sharingCircles().isEmpty() && s.circles.any { it.paused } -> "Sharing is paused. Nobody sees your location."
+            else -> "Sharing is on. Nobody sees your location yet."
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, LocationService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val text = when (people) {
-            0 -> "Sharing is on. Nobody sees your location yet."
-            1 -> "Sharing your location with 1 person"
-            else -> "Sharing your location with $people people"
-        }
         return NotificationCompat.Builder(this, OpaqApp.CHANNEL_SHARING)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Opaq")

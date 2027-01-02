@@ -32,7 +32,6 @@ private val whiteArt: ImageVector by lazy {
     ImageVector.Builder("Dark on white", 48.dp, 48.dp, 100f, 100f).apply {
         addPath(addPathNodes("M0 0 H100 V100 H0 Z"), fill = SolidColor(Color(0xFFFFFFFF)))
         addGroup(scaleX = 0.9375f, scaleY = 0.9375f, translationX = 23.75f, translationY = 5.4375f)
-        addPath(addPathNodes("M20 84.6 A8 1.6 0 1 0 36 84.6 A8 1.6 0 1 0 20 84.6 Z"), fill = SolidColor(Color(0xFF0F172A)), fillAlpha = 0.22f)
         addGroup(clipPathData = addPathNodes("M-10 0 H66 V61.74 L30.82 80.68 Q28 82.2 25.18 80.68 L-10 61.74 Z"))
         addPath(addPathNodes("M9 40 H47 V85 H9 Z"), fill = SolidColor(Color(0xFF6366F1)))
         addPath(addPathNodes("M2 85 V38 C2 21 14 13 28 13 C42 13 54 21 54 38 V85 H44 V38 C44 23.5 38 15 28 15 C18 15 12 23.5 12 38 V85 Z"), fill = SolidColor(Color(0xFF0F172A)))
@@ -47,7 +46,6 @@ private val twotoneArt: ImageVector by lazy {
     ImageVector.Builder("Two-tone", 48.dp, 48.dp, 100f, 100f).apply {
         addPath(addPathNodes("M0 0 H100 V100 H0 Z"), fill = SolidColor(Color(0xFF0F172A)))
         addGroup(scaleX = 0.9375f, scaleY = 0.9375f, translationX = 23.75f, translationY = 5.4375f)
-        addPath(addPathNodes("M20 84.6 A8 1.6 0 1 0 36 84.6 A8 1.6 0 1 0 20 84.6 Z"), fill = SolidColor(Color(0xFFFFFFFF)), fillAlpha = 0.22f)
         addGroup(clipPathData = addPathNodes("M-10 0 H66 V61.74 L30.82 80.68 Q28 82.2 25.18 80.68 L-10 61.74 Z"))
         addPath(addPathNodes("M9 40 H47 V85 H9 Z"), fill = SolidColor(Color(0xFF6366F1)))
         addPath(addPathNodes("M2 85 V38 C2 21 14 13 28 13 C42 13 54 21 54 38 V85 H44 V38 C44 23.5 38 15 28 15 C18 15 12 23.5 12 38 V85 Z"), fill = SolidColor(Color(0xFFFFFFFF)))

@@ -1,5 +1,15 @@
 package app.opaq.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,6 +57,23 @@ actual fun decodeImage(bytes: ByteArray): ImageBitmap? =
     } catch (_: Throwable) {
         null
     }
+
+actual fun Modifier.keepClearOfBackGesture(): Modifier = this
+
+@Composable
+actual fun bottomEdge(): BottomEdge {
+    val density = LocalDensity.current
+    val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val safe = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
+    // The home indicator's area: the safe area's bottom while the keyboard is down, kept while it's up.
+    var indicator by remember { mutableStateOf(0.dp) }
+    if (keyboard == 0.dp && safe != indicator) indicator = safe
+    // iOS doesn't say how round the screen is. iPhones with a home indicator have corners of
+    // roughly 40 to 62 pt; its 34 pt area plus a pill button's radius lands among them, so a
+    // button that far in sits concentric with the corner. Older iPhones have square corners.
+    val corner = if (indicator > 0.dp) indicator + BOTTOM_BUTTON_HEIGHT / 2 else 0.dp
+    return BottomEdge(corner, keyboard, indicator)
+}
 
 /** iOS has no system back button; back navigation is the on-screen back arrow (swipe-back may come later). */
 @Composable

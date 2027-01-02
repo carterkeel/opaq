@@ -46,4 +46,15 @@ class PlacesTest {
         assertEquals(Change.NONE, PlaceAlerts.check(home, false, inside.copy(status = MemberLocation.PAUSED), now).change)
         assertEquals(Change.NONE, PlaceAlerts.check(home, false, at(30.0001, accuracy = 200f), now).change)
     }
+
+    @Test
+    fun theMapOpensCloseToThePlaceAndZoomsOutAsTheAreaGrows() {
+        // 150 m round San Francisco, a third of a 363 dp wide map across: streets, not the country.
+        val small = PlaceAlerts.zoomFor(37.77, 150.0, 121.0)
+        assertEquals(14.6, small, 0.1)
+        // Ten times the radius is log2(10) levels further out.
+        assertEquals(small - 3.32, PlaceAlerts.zoomFor(37.77, 1500.0, 121.0), 0.01)
+        // At the equator 512 dp at zoom 10 is 39.1 km.
+        assertEquals(10.0, PlaceAlerts.zoomFor(0.0, 40_075_016.686 / 1024 / 2, 512.0), 1e-9)
+    }
 }

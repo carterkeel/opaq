@@ -31,7 +31,7 @@
 ## Why Opaq
 
 - **Identity is a key on your phone.** On first launch the app creates a secp256k1 keypair. Your *device code* (for example `7F3A 91C2 D04E 6B1A`) is a fingerprint of the public key; compare it in person to verify someone.
-- **Circles share both ways**, like other 360-type apps. The circle admin sends a signed invite link that expires in an hour (or 24 hours), and approves each person who opens it.
+- **Circles share both ways**, like other 360-type apps. Anyone in a circle can send a signed invite link that expires in an hour (or 24 hours), and whoever sent it approves each person who uses it.
 - **Everything is end-to-end encrypted** on the device before it leaves. Updates travel through public [Nostr](https://nostr.com) relays, which only ever see ciphertext.
 - **Open source.** Anyone can check what the app sends.
 
@@ -59,10 +59,10 @@ Runs on Android 8.0+ and iOS 17+ (iPhone and iPad) from one shared Kotlin Multip
 - **Live map.** Everyone in the circle as a dot with their photo or colour, plus a people list with what they're doing ("Walking", "Driving", "Still") and battery level if they share it. Tap a dot or a row to open their profile.
 - **Smooth movement.** Between updates, a moving person's dot carries on along the road they're on, so it doesn't jump with every update. This is worked out on your phone; nothing extra is sent.
 - **Location history.** Each phone keeps the updates it receives in encrypted files on the device (7 days by default, up to 90, or off). Open it from a profile to see the day's path and stops.
-- **Circles.** Invite with a link or QR code, scan codes in the app, let a link be used by up to 10 people, and approve every join. Make people managers, hand over the admin role, rename, remove someone (which changes the key), or delete the circle.
+- **Circles.** Invite with a link or QR code, scan codes in the app, let a link be used by up to 10 people, and approve every join. Anyone in a circle can invite. Hand over the admin role, rename, remove someone (which changes the key), or delete the circle.
 - **Verification.** Compare device codes, or scan the QR in person; verified contacts get a green check.
 - **Your phone, your keys.** Optional PIN, a security log of PIN changes, lockouts and backups, and a passphrase-encrypted backup file (Argon2id) you can restore on a new phone.
-- **Privacy options.** Connect through Tor (with Orbot), choose your own relays, hide the app in recent apps, turn off profile photos or battery sharing.
+- **Privacy options.** Connect to relays through Tor (Android, with Orbot), choose your own relays, hide the app in recent apps, turn off profile photos or battery sharing.
 - **Every screen size.** Phones get a draggable people sheet under the map. Turned sideways, on an unfolded foldable or on a tablet, the people list moves to a side panel you can collapse. Light and dark themes, with an optional dark map.
 
 ## How it works
@@ -70,14 +70,14 @@ Runs on Android 8.0+ and iOS 17+ (iPhone and iPad) from one shared Kotlin Multip
 | Piece | What it does |
 |---|---|
 | Location updates | Encrypted once per circle (NIP-44 v2 with a circle key that ratchets forward daily and is replaced weekly), padded to a fixed size, and published as a replaceable Nostr event. Relays keep only the newest one. |
-| Unlinkability | The signing key and the event tag both change every hour, and come from secrets the relay doesn't have, so relays can't tie a member's updates together across hours. Each update is also signed inside the encryption by the sender's real key, so circle members know who sent it. |
-| Send rhythm | Two fixed rates with jitter: about every 10 seconds while moving, about every five minutes while still. Relays can tell at most whether someone is moving. Walking, driving and speed are inside the encryption. |
+| Unlinkability | The signing key and the event tag both change every hour, and come from secrets the relay doesn't have, so the updates themselves don't link together across hours. (A relay can still see which connection follows which tags; see [PRIVACY.md](PRIVACY.md).) Each update is also signed inside the encryption by the sender's real key, so circle members know who sent it. |
+| Send rhythm | Two fixed rates with jitter: about every 10 seconds while moving, about every five minutes while still. From the timing, relays can tell roughly whether someone is moving. Walking, driving and speed are inside the encryption. |
 | Invites and approvals | Sealed one-to-one messages (kind 1059) signed by a throwaway key and encrypted to the recipient. |
 | Removing someone | The admin rotates the circle key and sends it only to remaining members. |
 | Place alerts | Worked out on the phone that set them up, from updates it already receives. Nothing is sent, and only their maker sees them; the people in the circle aren't told. Places go into your encrypted backup file so they move to a new phone with you. |
 | Directions | Handed to Google Maps or Apple Maps, which then know the destination. |
 | Storage | App state, including your private key, is encrypted with an Android Keystore key (iOS: the Keychain) and excluded from cloud and device backups. Location history uses its own key that never leaves the phone. |
-| Map | MapLibre (via maplibre-compose, on Android and iOS) with OpenFreeMap tiles. The tile server sees roughly which area you're viewing, never anyone's position. |
+| Map | MapLibre (via maplibre-compose, on Android and iOS) with OpenFreeMap tiles. The tile server sees your IP address and which area you're viewing, which can show roughly where you are, but not who is where. |
 
 ## Project layout
 

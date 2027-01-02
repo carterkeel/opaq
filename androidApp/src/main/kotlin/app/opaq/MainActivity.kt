@@ -1,10 +1,13 @@
 package app.opaq
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -206,11 +209,19 @@ private fun Root(incomingLink: MutableStateFlow<String?>, platform: AndroidPlatf
             app.ensureSharingService()
         }
     }
+    val ask = remember { LocationAsk(context) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         hasLocation = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         app.ensureSharingService()
+        if (ask.answered(hasLocation)) {
+            platform.showMessage("Android won't ask again. Tap Permissions, then Location.")
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
-    val requestLocation = {
+    fun askForLocation(tapped: Boolean) {
+        ask.asking(tapped)
         val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms += Manifest.permission.POST_NOTIFICATIONS
         permissionLauncher.launch(perms.toTypedArray())
@@ -241,13 +252,59 @@ private fun Root(incomingLink: MutableStateFlow<String?>, platform: AndroidPlatf
         scope = app.scope,
         platform = platform,
         hasLocationPermission = hasLocation,
-        onRequestLocation = requestLocation,
+        onRequestLocation = { askForLocation(tapped = true) },
+        onAskLocation = { askForLocation(tapped = false) },
         sharingSettings = sharingSettings,
         incomingLink = link,
         onLinkHandled = { incomingLink.value = null },
         sharingBlocked = if (blocked) "Sharing is paused because Opaq's notification is turned off. It has to be visible so you always know your location is being shared." else null,
         onFixSharing = fixNotifications,
     )
+}
+
+/**
+ * Tells when Android has stopped showing the location prompt (it does after two refusals), so a tap
+ * on "Allow" can open the app's settings page instead of doing nothing.
+ *
+ * Android doesn't say so directly. After one refusal it asks apps to explain themselves
+ * (`shouldShowRequestPermissionRationale`), and after the last it stops. But it also says no before
+ * the first time it asks, and when someone closes the prompt without answering. So that's taken to
+ * mean "won't ask" only for someone known to have refused before, or when the answer came back
+ * faster than anyone could have given it (they refused before Opaq kept track).
+ */
+private class LocationAsk(private val context: Context) {
+    private val prefs = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
+    private var tapped = false
+    private var explainBefore = true
+    private var askedAt = 0L
+
+    private fun explain(): Boolean = (context as? ComponentActivity)?.let {
+        it.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            it.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+    } ?: false
+
+    /** Call just before asking. [tapped]: someone pressed a button, rather than the app asking by itself. */
+    fun asking(tapped: Boolean) {
+        this.tapped = tapped
+        explainBefore = explain()
+        askedAt = SystemClock.elapsedRealtime()
+    }
+
+    /** Call with the answer. True if a tap was answered without anyone being asked: open settings. */
+    fun answered(granted: Boolean): Boolean {
+        val explainAfter = explain()
+        val refused = prefs.getBoolean(REFUSED, false)
+        // Allowed clears it: access that later runs out ("Only this time") can be asked for again.
+        val now = !granted && (refused || explainBefore || explainAfter)
+        if (now != refused) prefs.edit().putBoolean(REFUSED, now).apply()
+        val instant = SystemClock.elapsedRealtime() - askedAt < INSTANT_MILLIS
+        return tapped && !granted && (refused || instant) && !explainBefore && !explainAfter
+    }
+
+    private companion object {
+        const val REFUSED = "location_refused"
+        const val INSTANT_MILLIS = 400L
+    }
 }
 
 /**

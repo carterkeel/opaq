@@ -15,6 +15,7 @@ import app.opaq.core.crypto.toHex
 import app.opaq.core.LocationHistory
 import app.opaq.core.model.Activity
 import app.opaq.core.model.AppState
+import app.opaq.core.model.MAP_LIGHT
 import app.opaq.core.model.Contact
 import app.opaq.core.model.LocationPrecision
 import app.opaq.core.model.Member
@@ -93,6 +94,8 @@ class StoreScreenshots {
             listOf("Work", "Soccer team", "Book club", "Neighbours", "Cousins", "Roommates", "College friends", "Climbing")
                 .forEach { engine.createCircle(it) }
         }
+        // A second circle with some of the same people, so the circle menu offers Everyone (-e twoCircles 1).
+        val friends = if (args.getString("twoCircles") == "1") engine.createCircle("Friends") else null
         Thread.sleep(2_000)
 
         val now = System.currentTimeMillis() / 1000
@@ -124,9 +127,14 @@ class StoreScreenshots {
             ).copy(precision = Precision.NEIGHBORHOOD),
         )
         // Three more people with Maya and Leo, to check a long stack list (-e bigStack 1).
-        val extra = if (args.getString("bigStack") == "1") listOf("Ava", "Ben", "Zoe").map { KeyPair.generate().publicHex to it } else emptyList()
+        val extra = when {
+            args.getString("bigStack") == "1" -> listOf("Ava", "Ben", "Zoe")
+            // Enough people that the list runs past the bottom of the screen (-e manyPeople 1).
+            args.getString("manyPeople") == "1" -> listOf("Ava", "Ben", "Zoe", "Ivy", "Max", "Ruth", "Omar", "Lena", "Theo")
+            else -> emptyList()
+        }.map { KeyPair.generate().publicHex to it }
         val extraLocations = extra.mapIndexed { i, (pk, _) ->
-            pk to MemberLocation(37.75220 + i * 0.00008, -122.41840 - i * 0.00006, 9f, activity = Activity.STILL, battery = 50 + i * 15, time = now - 120)
+            pk to MemberLocation(37.75220 + i * 0.00008, -122.41840 - i * 0.00006, 9f, activity = Activity.STILL, battery = 30 + (i * 15) % 70, time = now - 120)
         }.toMap()
         val people = listOf(sam to "Sam", maya to "Maya", leo to "Leo", nora to "Nora") + extra
         val colours = mapOf(sam to 3, maya to 6, leo to 1, nora to 8) + extra.mapIndexed { i, (pk, _) -> pk to (2 + i * 2) }
@@ -138,15 +146,22 @@ class StoreScreenshots {
             myColor = 0,
             setupDone = true,
             sharing = true,
+            // The light map, whatever time the screenshots are taken; the dark ones turn it dark.
+            mapMode = MAP_LIGHT,
             profileChangedAt = now,
             historyKeyHex = historyKey,
             circles = s.circles.map { c ->
-                if (c.id != circle.id) c else c.copy(members = listOf(Member(me, "Alex")) + people.map { (pk, name) -> Member(pk, name) })
+                when (c.id) {
+                    circle.id -> c.copy(members = listOf(Member(me, "Alex")) + people.map { (pk, name) -> Member(pk, name) })
+                    friends?.id -> c.copy(members = listOf(Member(me, "Alex"), Member(sam, "Sam"), Member(maya, "Maya")))
+                    else -> c
+                }
             },
             profiles = s.profiles + people.associate { (pk, name) -> pk to MemberProfile(name, colours[pk], updated = now - 3_600) },
             contacts = s.contacts + mapOf(sam to Contact(verified = true), maya to Contact(verified = true), nora to Contact(verified = true)),
-            locations = s.locations + (circle.id to locations + extraLocations),
-            lastCircleId = circle.id,
+            locations = s.locations + (circle.id to locations + extraLocations) +
+                listOfNotNull(friends?.let { f -> f.id to locations.filterKeys { it == me || it == sam || it == maya } }),
+            lastCircleId = friends?.id ?: circle.id,
             places = listOf(
                 Place("home", "Home", DRIVE.first().first, DRIVE.first().second, radius = 120.0, circleId = circle.id, onArrive = true, onLeave = true),
                 Place("school", "School", 37.76170, -122.42830, radius = 200.0, circleId = circle.id),
@@ -237,16 +252,17 @@ class StoreScreenshots {
         }
 
         if (want("group")) {
-            // Tap the stack of Maya and Leo: their list pops up over the map (#146).
+            // Tap the pointer under Maya and Leo's group: their list pops up over the map (#146).
             val stack = device.wait(Until.findObject(By.descContains("people here")), 10_000) ?: error("no stack on the map")
             val count = stack.contentDescription
             val box = stack.visibleBounds
-            val faceY = box.top + (22 * context.resources.displayMetrics.density).toInt()
-            device.click(box.centerX(), faceY)
+            // The label sits over the group's pointer; tapping it (not a face) lists who's there.
+            device.click(box.centerX(), box.centerY())
             device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
             Thread.sleep(2_500) // the map moves, the list pops in
             shot("group")
-            device.click(device.displayWidth / 2, device.displayHeight / 6) // tap elsewhere: closes
+            // Back closes it. (A tap high on the map could land on the list itself, which can sit up there.)
+            device.pressBack()
             Thread.sleep(1_000)
         }
 
@@ -417,6 +433,104 @@ class StoreScreenshots {
      * and closed: frame times while dragging the map before and after (from `dumpsys gfxinfo`), the
      * app's windows left over, and whether Settings still opens. Written to check-group.txt.
      */
+    /**
+     * Switching circles with the people sheet pulled up, then dragging the list (the rows slid off
+     * and back). Logs where the "You" row is, every ~100 ms, after each step (check-switch.txt).
+     */
+    @Test
+    fun switchCheck() {
+        assumeTrue(enabled)
+        val context = instrumentation.targetContext
+        val report = StringBuilder()
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        waitFor("Sam", 40_000)
+        Thread.sleep(6_000)
+        // Read the screen while it animates instead of waiting for it to go idle.
+        androidx.test.uiautomator.Configurator.getInstance().waitForIdleTimeout = 0
+        fun track(label: String, ms: Long = 2_500) {
+            val start = System.currentTimeMillis()
+            val ys = mutableListOf<String>()
+            while (System.currentTimeMillis() - start < ms) {
+                // Rows are redrawn as they move, so a found row can go stale before it's read.
+                val y = runCatching { device.findObject(By.text("You"))?.visibleBounds?.top }.getOrNull()
+                // The sheet's count line ("N people…"), to see whether the sheet moved.
+                val sheet = runCatching {
+                    device.findObjects(By.textContains(" people")).filter { it.text.endsWith("people") || it.text.endsWith("circles") }
+                        .minByOrNull { it.visibleBounds.top }?.visibleBounds?.top
+                }.getOrNull()
+                ys += "${System.currentTimeMillis() - start}:${y ?: "-"}/${sheet ?: "-"}"
+                Thread.sleep(60)
+            }
+            report.append("$label: ${ys.joinToString(" ")}\n")
+        }
+        fun pickCircle(name: String) {
+            waitForHome().click()
+            device.wait(Until.hasObject(By.desc("Close")), 5_000)
+            Thread.sleep(500)
+            val row = device.findObjects(By.text(name)).maxByOrNull { it.visibleBounds.top } ?: error("no $name in the circle menu")
+            row.click()
+            // The menu stays open after a pick.
+            Thread.sleep(600)
+            device.pressBack()
+        }
+        fun dragList(label: String) {
+            val sam = waitFor("Sam").visibleBounds
+            mark(label)
+            // Quick enough not to count as a long press.
+            device.swipe(sam.centerX(), sam.centerY(), sam.centerX(), sam.centerY() + 300, 12)
+            track(label)
+            if (device.hasObject(By.text("Rename"))) { device.pressBack(); Thread.sleep(800) }
+        }
+        // The sheet pulled all the way up by its count line.
+        val count = device.findObjects(By.textEndsWith("people")).minByOrNull { it.visibleBounds.top }!!.visibleBounds
+        device.swipe(count.centerX(), count.centerY(), count.centerX(), device.displayHeight / 8, 40)
+        Thread.sleep(1_500)
+        track("pulled up", 800)
+        dragList("drag in Friends")
+        Thread.sleep(1_000)
+        mark("to Everyone")
+        pickCircle("Everyone")
+        track("switched to Everyone", 3_000)
+        dragList("drag in Everyone")
+        Thread.sleep(1_000)
+        pickCircle("Friends")
+        track("back to Friends", 2_000)
+        pickCircle("Everyone")
+        Thread.sleep(400)
+        dragList("drag just after switching")
+        Thread.sleep(1_000)
+        // A slower pull down from the list: the sheet should come down with it.
+        val count2 = device.findObjects(By.textEndsWith("circles")).minByOrNull { it.visibleBounds.top }?.visibleBounds
+        if (count2 != null && count2.top > device.displayHeight / 3) {
+            // The quick drags brought the sheet down: pull it up again first.
+            device.swipe(count2.centerX(), count2.centerY(), count2.centerX(), device.displayHeight / 8, 40)
+            Thread.sleep(1_500)
+        }
+        val sam2 = waitFor("Sam").visibleBounds
+        mark("slow pull down")
+        // 800 px over ~1 s: past half-way between the sheet's positions, slow enough not to fling.
+        device.swipe(sam2.centerX(), sam2.centerY(), sam2.centerX(), sam2.centerY() + 800, 200)
+        track("slow pull down", 4_000)
+        if (device.hasObject(By.text("Rename"))) { device.pressBack(); Thread.sleep(800) }
+        val count3 = device.findObjects(By.textEndsWith("circles")).minByOrNull { it.visibleBounds.top }?.visibleBounds
+        if (count3 != null && count3.top > device.displayHeight / 3) {
+            device.swipe(count3.centerX(), count3.centerY(), count3.centerX(), device.displayHeight / 8, 40)
+            Thread.sleep(1_500)
+        }
+        waitForHome().click()
+        device.wait(Until.hasObject(By.desc("Close")), 5_000)
+        Thread.sleep(800)
+        mark("menu with the sheet up")
+        shot("switch-menu")
+        device.pressBack()
+        Log.i(TAG, report.toString())
+        device.executeShellCommand("mkdir -p $DIR")
+        java.io.File(context.getExternalFilesDir(null), "check-switch.txt").writeText(report.toString())
+        device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-switch.txt $DIR/check-switch.txt")
+    }
+
     @Test
     fun groupCheck() {
         assumeTrue(enabled)
@@ -450,7 +564,7 @@ class StoreScreenshots {
         val stack = device.wait(Until.findObject(By.descContains("people here")), 10_000) ?: error("no stack on the map")
         val count = stack.contentDescription
         val box = stack.visibleBounds
-        device.click(box.centerX(), box.top + (22 * context.resources.displayMetrics.density).toInt())
+        device.click(box.centerX(), box.centerY())
         device.wait(Until.hasObject(By.text(count)), 10_000) || error("the stack's list didn't open")
         Thread.sleep(1_500)
         windows("open")
@@ -474,15 +588,81 @@ class StoreScreenshots {
         device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-group.txt $DIR/check-group.txt")
     }
 
+    /**
+     * Pinches the map in and out, slowly and quickly, and flings it, while the screen is recorded
+     * (the `zoomcheck` set), so groups of people forming and splitting can be watched frame by
+     * frame (#146). Frame times go in check-zoom.txt.
+     */
+    @Test
+    fun zoomCheck() {
+        assumeTrue(enabled)
+        val context = instrumentation.targetContext
+        val pkg = context.packageName
+        val report = StringBuilder()
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        waitFor("Sam", 40_000)
+        Thread.sleep(8_000) // map tiles
+        androidx.test.uiautomator.Configurator.getInstance().waitForIdleTimeout = 0
+        val map = device.findObject(By.clazz("android.view.SurfaceView"))
+            ?: device.findObject(By.clazz("android.view.TextureView"))
+            ?: device.findObject(By.pkg(pkg).depth(0))
+            ?: error("no map")
+        // Pinch in the top part of the screen, clear of the people sheet.
+        val h = map.visibleBounds.height()
+        map.setGestureMargins(0, (h * 0.08).toInt(), 0, (h * 0.5).toInt())
+        device.executeShellCommand("dumpsys gfxinfo $pkg reset")
+        fun step(name: String, wait: Long = 1_200, action: () -> Unit) {
+            mark(name.replace(' ', '-'))
+            action()
+            Thread.sleep(wait)
+        }
+        step("zoom out slowly") { map.pinchClose(0.8f, 600) }
+        step("zoom out more") { map.pinchClose(0.8f, 600) }
+        step("zoom in slowly", 1_500) { map.pinchOpen(0.8f, 600) }
+        step("zoom in more", 1_500) { map.pinchOpen(0.8f, 600) }
+        step("zoom in further", 1_500) { map.pinchOpen(0.8f, 800) }
+        step("fast out") { map.pinchClose(0.9f, 4_000) }
+        step("fast in") { map.pinchOpen(0.9f, 4_000) }
+        step("fast out again", 300) { map.pinchClose(0.9f, 4_000) }
+        step("fast in interrupted", 1_500) { map.pinchOpen(0.9f, 4_000) }
+        step("fling") {
+            val b = map.visibleBounds
+            device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4 + 80, 6)
+        }
+        step("zoom out to finish", 2_000) { map.pinchClose(0.8f, 600) }
+        // Out to the whole world, then pan east and back, so the people go off screen to the west (#146).
+        repeat(4) { step("world out $it", 800) { map.pinchClose(0.9f, 500) } }
+        repeat(4) {
+            step("pan east $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() + b.width() / 4, b.top + h / 4, b.centerX() - b.width() / 4, b.top + h / 4, 60)
+            }
+        }
+        repeat(4) {
+            step("pan west $it", 1_500) {
+                val b = map.visibleBounds
+                device.swipe(b.centerX() - b.width() / 4, b.top + h / 4, b.centerX() + b.width() / 4, b.top + h / 4, 60)
+            }
+        }
+        val info = device.executeShellCommand("dumpsys gfxinfo $pkg")
+        val lines = info.lines().filter { l -> listOf("Total frames rendered", "Janky frames", "50th percentile", "90th percentile", "95th percentile", "99th percentile").any { l.trim().startsWith(it) } }
+        report.append("map: ${map.className} ${map.visibleBounds}\n").append(lines.joinToString("\n") { it.trim() }).append("\n")
+        Log.i(TAG, report.toString())
+        device.executeShellCommand("mkdir -p $DIR")
+        java.io.File(context.getExternalFilesDir(null), "check-zoom.txt").writeText(report.toString())
+        device.executeShellCommand("cp ${context.getExternalFilesDir(null)}/check-zoom.txt $DIR/check-zoom.txt")
+    }
+
     private fun mark(name: String) = Log.i(TAG, "mark $name")
 
-    /** Settings → Appearance → Dark map, then back to the map. */
+    /** Settings → Appearance → Map → Always dark (or Always light), then back to the map. */
     private fun darkMap(on: Boolean) {
         (device.wait(Until.findObject(By.desc("Settings")), 10_000) ?: error("no Settings button")).click()
         waitFor("Appearance").click()
-        val row = waitFor("Dark map")
-        val switch = device.findObjects(By.checkable(true)).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.visibleBounds.centerY()) }
-        if (switch == null || switch.isChecked != on) row.click()
+        waitFor("Map").click()
+        waitFor(if (on) "Always dark" else "Always light").click()
         Thread.sleep(800)
         device.pressBack()
         waitFor("Appearance")
@@ -528,11 +708,11 @@ class StoreScreenshots {
     private fun waitFor(text: String, timeoutMs: Long = 20_000): UiObject2 =
         device.wait(Until.findObject(By.text(text)), timeoutMs) ?: error("\"$text\" didn't appear within ${timeoutMs / 1000} s")
 
-    /** The "Profile" info button on the same row as [name]. */
+    /** The profile info button on the same row as [name]. */
     private fun profileButtonFor(name: String): UiObject2 {
         val row: Rect = waitFor(name).visibleBounds
-        return device.findObjects(By.desc("Profile")).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.centerY()) }
-            ?: error("no Profile button next to $name")
+        return device.findObjects(By.desc(java.util.regex.Pattern.compile("(Your|.*'s) profile"))).minByOrNull { kotlin.math.abs(it.visibleBounds.centerY() - row.centerY()) }
+            ?: error("no profile button next to $name")
     }
 
     private var shots = 0

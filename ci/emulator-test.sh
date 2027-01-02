@@ -30,8 +30,17 @@ for attempt in 1 2; do
   ./gradlew :androidApp:connectedDebugAndroidTest --stacktrace 2>&1 | tee -a emulator.log
   status=$?
   adb logcat -d -v time >> logcat.txt || true
+  # Which step failed, kept per attempt: the test results only hold the last attempt's.
+  find androidApp/build/outputs/androidTest-results -name '*.xml' -exec grep -h -A2 '<failure' {} + 2>/dev/null \
+    | head -6 | sed "s/^/attempt $attempt: /" | tee -a emulator.log || true
   # Screenshots the test took (light and dark), for checking screens by eye in the CI summary.
-  rm -rf screens && mkdir -p screens
+  # A retry keeps the first attempt's, renamed, so a failure's screenshot isn't lost.
+  if [ "$attempt" -gt 1 ] && [ -d screens ]; then
+    for f in screens/*.png; do [ -e "$f" ] && mv "$f" "screens/attempt$((attempt - 1))-$(basename "$f")"; done
+  else
+    rm -rf screens
+  fi
+  mkdir -p screens
   dir=/sdcard/Download/opaq-screens
   for f in $(adb shell ls "$dir" 2>/dev/null | tr -d '\r'); do
     adb exec-out cat "$dir/$f" > "screens/$f" 2>/dev/null || true

@@ -111,12 +111,31 @@ class HistoryTest {
         (0..9).forEach { d -> h.record(key, ben, at(t0 + d * 86_400L, 41.0 + d, Activity.STILL)) }
         h.record(key, cal, at(t0, 42.0, Activity.STILL))
         val now = t0 + 9 * 86_400L
+        // What the app asks about before deleting: different days, not files.
+        assertEquals(3, h.daysBefore(now, 7))
+        assertEquals(0, h.daysBefore(now, 30))
+        assertEquals(10, h.daysBefore(now, 0))
         h.prune(now, keepDays = 7, keepPubkeys = setOf(ben))
+        assertEquals(0, h.daysBefore(now, 7))
         val left = h.read(key, ben, t0 - 86_400, now + 1).map { LocationHistory.day(it.t) }
         assertEquals((LocationHistory.day(now) - 6..LocationHistory.day(now)).toList(), left)
         assertTrue(h.read(key, cal, t0 - 10, t0 + 10).isEmpty(), "Cal left every circle: their history goes")
         h.prune(now, keepDays = 0, keepPubkeys = setOf(ben))
         assertTrue(files.files.isEmpty())
+    }
+
+    @Test
+    fun turningHistoryOffAndOnRecordsSomeoneStillStraightAway() = runTest {
+        val h = LocationHistory(MemoryHistoryFiles())
+        h.record(key, ben, at(t0, 41.0, Activity.STILL))
+        // An ordinary prune keeps thinning against the last point, which is still stored.
+        h.prune(t0 + 30, keepDays = 7, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 60, 41.0, Activity.STILL))
+        assertEquals(listOf(t0), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
+        // Turned off, then on again a minute later: the next update is the first one kept.
+        h.prune(t0 + 90, keepDays = 0, keepPubkeys = setOf(ben))
+        h.record(key, ben, at(t0 + 120, 41.0, Activity.STILL))
+        assertEquals(listOf(t0 + 120), h.read(key, ben, t0 - 10, t0 + 1000).map { it.t })
     }
 
     @Test
@@ -153,6 +172,54 @@ class HistoryTest {
         assertTrue(average > 20f, "about the speed driven: $average")
         // 7.5 km driven; the 500 m round each jump is left out with it, never doubled.
         assertTrue(drive.meters in 6_800.0..7_600.0, "the jumps aren't counted as distance: ${drive.meters}")
+    }
+
+    @Test
+    fun wholeSecondFixTimesDontInflateTheSpeeds() = runTest {
+        // An iPhone driving north at 31 m/s (about 70 mph): a fix about every second, its time cut
+        // to whole seconds, and an update every 10 s with the last 6 fixes as its path. Cutting
+        // the times can make 1.9 s look like 1, which made point-to-point speeds nearly double.
+        val h = LocationHistory(MemoryHistoryFiles())
+        val speed = 31.0
+        val gaps = listOf(0.9, 1.1, 0.95, 1.05, 1.0, 0.92, 1.08) // seconds between fixes
+        val fixes = mutableListOf<Pair<Double, Double>>() // exact time, metres north
+        var time = 0.3
+        var i = 0
+        while (time < 600) {
+            fixes += time to speed * time
+            time += gaps[i++ % gaps.size]
+        }
+        fun lat(m: Double) = 41.0 + m / 111_195.0
+        var next = 10.0
+        fixes.forEachIndexed { k, (ft, _) ->
+            if (ft < next) return@forEachIndexed
+            val recent = fixes.subList(maxOf(0, k - 5), k + 1)
+            val path = recent.dropLast(1).map { (pt, pm) -> Point(lat(pm), -87.6, t0 + pt.toLong()) }
+            val (lt, lm) = recent.last()
+            h.record(key, ben, at(t0 + lt.toLong(), lat(lm), Activity.DRIVING, points = path).copy(speed = speed.toFloat()))
+            next = ft + 10
+        }
+        val drive = HistorySegments.build(h.read(key, ben, t0, t0 + 3600)).single()
+        assertEquals(speed, drive.topSpeed!!.toDouble(), 0.5, "the top speed is the one driven")
+        assertEquals(speed, drive.averageSpeed!!.toDouble(), 2.0, "so is the average")
+        h.read(key, ben, t0, t0 + 3600).mapNotNull { it.v }.forEach {
+            assertTrue(it < speed * 1.3, "no stored speed far over the real one: $it")
+        }
+    }
+
+    @Test
+    fun reportedSpeedsSetTheTopOverOnesWorkedOutFromThePath() {
+        // An older file: a path point's speed was worked out across one cut-short second.
+        fun p(t: Long, lat: Double, acc: Float?, v: Float?) = HistoryPoint(t0 + t, lat, -87.6, Activity.DRIVING, acc, v)
+        val step = 31.0 * 10 / 111_195.0
+        val points = (0..30).flatMap { k ->
+            listOf(p(k * 10L - 1, 41.0 + (k - 0.1) * step, null, 58f), p(k * 10L, 41.0 + k * step, 8f, 31f))
+        }.drop(1)
+        val drive = HistorySegments.build(points).single()
+        assertEquals(31f, drive.topSpeed!!, 0.01f)
+        assertTrue(drive.averageSpeed!! <= 31f)
+        // With no reported speed at all, the path's speeds are still used.
+        assertEquals(58f, HistorySegments.topSpeed(points.map { it.copy(acc = null) })!!, 0.01f)
     }
 
     @Test
