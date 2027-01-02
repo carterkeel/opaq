@@ -6,6 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,7 +19,10 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.opaq.core.NightMap
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -132,6 +138,23 @@ fun mapCreditColor(): Color {
 fun statusBarClash(): Float {
     val clash = LocalDarkTheme.current && !LocalMapDark.current
     return animateFloatAsState(if (clash) 1f else 0f, tween(MAP_FADE_MILLIS), label = "status bar fade").value
+}
+
+/**
+ * The soft fade over the top of a map that runs under the status bar, [barHeight] tall, so the clock,
+ * signal and battery stay readable. The icons follow the app theme, so a dark theme over the light map
+ * (white icons on pale streets) gets a stronger fade than when the theme and the map match.
+ */
+@Composable
+fun StatusBarFade(barHeight: Dp, modifier: Modifier = Modifier) {
+    val scrim = MaterialTheme.colorScheme.background
+    val clash = statusBarClash()
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(barHeight + 28.dp + 8.dp * clash)
+            .background(Brush.verticalGradient(listOf(scrim.copy(alpha = 0.72f + 0.2f * clash), scrim.copy(alpha = 0.35f + 0.25f * clash), scrim.copy(alpha = 0f)))),
+    )
 }
 
 /** A colour of the light map and its night version, fading between them with the map. */

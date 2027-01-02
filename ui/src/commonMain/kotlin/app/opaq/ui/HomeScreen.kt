@@ -430,18 +430,7 @@ fun HomeScreen(
             )
 
             // A soft fade behind the status bar keeps the clock, signal and battery readable over the map.
-            // The icons follow the app theme, so a dark theme over the light map (white icons on pale
-            // streets) needs a stronger fade than when the theme and the map match.
-            val scrim = MaterialTheme.colorScheme.background
-            val clash = statusBarClash()
-            val top = 0.72f + 0.2f * clash
-            val mid = 0.35f + 0.25f * clash
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(with(density) { insetTop.toDp() } + 28.dp + 8.dp * clash)
-                    .background(Brush.verticalGradient(listOf(scrim.copy(alpha = top), scrim.copy(alpha = mid), scrim.copy(alpha = 0f)))),
-            )
+            StatusBarFade(with(density) { insetTop.toDp() })
 
             // The open menu spans the screen with the same gutter either side (the circle button's left
             // gap), so it sits evenly; on a wide screen it stops at a comfortable width.
